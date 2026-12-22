@@ -1,5 +1,7 @@
 # JUEGOS — Unified Arcade Game Hub
 
+Play live on GitHub Pages: **https://hunterrez23.github.io/Juegos/**
+
 One unified launcher menu to pick and switch between all three games in this workspace:
 
 1. **BREAKPOINT 3D** (`pool/`) — Walkable 3D Billiards Bar + Classic 2D 8-Ball & 9-Ball with 720 Hz physics, realistic planted stance, and spin.

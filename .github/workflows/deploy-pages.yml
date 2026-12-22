@@ -1,0 +1,58 @@
+name: Deploy JUEGOS Arcade Hub to GitHub Pages
+
+on:
+  push:
+    branches: ['main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages'
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install game dependencies
+        run: |
+          npm --prefix pool ci
+          npm --prefix vs-racing ci
+          npm --prefix word-search ci
+
+      - name: Build all three games
+        run: npm run build:all
+
+      - name: Assemble unified Arcade Hub static bundle
+        run: |
+          rm -rf site
+          mkdir -p site/games/pool site/games/vs-racing site/games/word-search
+          cp -r hub/. site/
+          cp -r pool/dist/. site/games/pool/
+          cp -r vs-racing/dist/. site/games/vs-racing/
+          cp -r word-search/dist/. site/games/word-search/
+          touch site/.nojekyll
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -5,6 +5,7 @@ node_modules/
 # Production builds (generated via `npm run build:all`)
 dist/
 **/dist/
+site/
 *.tsbuildinfo
 
 # Logs & caches
