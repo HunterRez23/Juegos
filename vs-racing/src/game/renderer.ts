@@ -859,8 +859,13 @@ export class RaceRenderer {
     const p2 = engine.racers.find((r) => r.playerSlot === 2) ?? null;
     const splitScreen = p2 !== null;
 
-    const baseZoomScale = Math.min(viewportWidth / 1280, viewportHeight / 740);
-    const clampedScale = Math.max(0.74, Math.min(1.24, baseZoomScale));
+    // Responsive camera zoom: keeps desktop sharp while zooming out cleanly on mobile phones
+    // (both portrait and landscape) so upcoming hairpins are always visible well in advance!
+    const isCompactViewport = viewportWidth < 920 || viewportHeight < 540;
+    const baseZoomScale = isCompactViewport
+      ? Math.min(viewportWidth / 820, viewportHeight / 620)
+      : Math.min(viewportWidth / 1280, viewportHeight / 740);
+    const clampedScale = Math.max(0.46, Math.min(1.24, baseZoomScale));
 
     this.updateCamera(
       this.cam1,

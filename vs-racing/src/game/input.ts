@@ -27,6 +27,86 @@ export interface MousePointerState {
   rightDown: boolean;
 }
 
+export interface TouchPadState {
+  active: boolean;
+  stickX: number; // -1..1 normalized virtual thumbstick X
+  stickY: number; // -1..1 normalized virtual thumbstick Y
+  driftDown: boolean;
+  nitroDown: boolean;
+}
+
+/**
+ * Pure mobile virtual 360-degree thumbstick + DRIFT/NITRO button input computation.
+ * Mirrors the classic iOS/Android VS. Racing 2 feel: slide your thumb in any compass
+ * direction to steer & control analog throttle, hold DRIFT to trail-brake/slide through
+ * tight hairpins, and tap/hold NITRO for boost!
+ */
+export function computeTouchJoystickInput(params: {
+  carAngle: number;
+  carSpeed: number;
+  stickX: number;
+  stickY: number;
+  driftDown: boolean;
+  nitroDown: boolean;
+}): CarInput {
+  const { carAngle, carSpeed, stickX, stickY, driftDown, nitroDown } = params;
+  const mag = Math.min(1, Math.hypot(stickX, stickY));
+  const deadzone = 0.14;
+
+  if (mag < deadzone) {
+    return {
+      throttle: 0,
+      brake: carSpeed > 45 ? (driftDown ? 0.92 : 0.45) : 0,
+      steer: 0,
+      handbrake: driftDown,
+      nitro: false,
+    };
+  }
+
+  const desiredAngle = Math.atan2(stickY, stickX);
+  const angleDiff = normalizeAngle(desiredAngle - carAngle);
+  const absDiff = Math.abs(angleDiff);
+
+  let steer = 0;
+  if (absDiff > 0.018) {
+    const norm = clamp(angleDiff / 0.55, -1, 1);
+    steer = Math.sign(norm) * Math.pow(Math.abs(norm), 0.8);
+  }
+
+  const stickReach = clamp((mag - deadzone) / (1 - deadzone), 0.25, 1.0);
+
+  // Dedicated mobile DRIFT / BRAKE button: actively scrubs excess entry speed & kicks tail cleanly
+  if (driftDown) {
+    const tooFastForApex = carSpeed > 425;
+    return {
+      throttle: tooFastForApex ? 0.16 : 0.82 * stickReach,
+      brake: tooFastForApex ? clamp((carSpeed - 385) / 350, 0.36, 0.88) : 0,
+      steer,
+      handbrake: true,
+      nitro: false,
+    };
+  }
+
+  // Smooth corner-entry speed modulation on sharp hairpin thumb sweeps (>48 deg)
+  let throttle = stickReach;
+  let brake = 0;
+  if (absDiff > 0.85 && carSpeed > 380) {
+    const turnSeverity = clamp((absDiff - 0.85) / 1.15, 0, 1);
+    throttle = stickReach * (1 - turnSeverity * 0.7);
+    if (absDiff > 1.32 && carSpeed > 470) {
+      brake = clamp((absDiff - 1.32) * 0.55, 0, 0.65);
+    }
+  }
+
+  return {
+    throttle,
+    brake,
+    steer,
+    handbrake: false,
+    nitro: nitroDown,
+  };
+}
+
 /**
  * Pure Vs. Racing 2 style 360-degree directional virtual joystick math.
  *
@@ -163,6 +243,13 @@ export class RaceInputController {
     leftDown: false,
     rightDown: false,
   };
+  public touch: TouchPadState = {
+    active: false,
+    stickX: 0,
+    stickY: 0,
+    driftDown: false,
+    nitroDown: false,
+  };
   private canvasEl: HTMLCanvasElement | null = null;
   private onPauseToggle?: () => void;
   private onRestart?: () => void;
@@ -239,7 +326,23 @@ export class RaceInputController {
     this.keys.clear();
     this.pointer.leftDown = false;
     this.pointer.rightDown = false;
+    this.touch.active = false;
+    this.touch.stickX = 0;
+    this.touch.stickY = 0;
+    this.touch.driftDown = false;
+    this.touch.nitroDown = false;
   };
+
+  public readPlayer1Touch(carAngle: number, carSpeed: number): CarInput {
+    return computeTouchJoystickInput({
+      carAngle,
+      carSpeed,
+      stickX: this.touch.stickX,
+      stickY: this.touch.stickY,
+      driftDown: this.touch.driftDown,
+      nitroDown: this.touch.nitroDown,
+    });
+  }
 
   public readPlayer1Mouse(
     carX: number,

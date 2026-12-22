@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyUpgradesToStats, CAR_ROSTER } from './cars';
 import {
   computeMouseJoystickInput,
+  computeTouchJoystickInput,
   MOUSE_STICK_DEADZONE,
   MOUSE_STICK_MAX_LENGTH,
 } from './input';
@@ -235,6 +236,46 @@ describe('APEX VS. 2 Track & Racing Physics Engine', () => {
     expect(holdGasReleaseBrake.throttle).toBe(0);
     expect(holdGasReleaseBrake.brake).toBeGreaterThan(0.5);
     expect(holdGasReleaseBrake.steer).toBeGreaterThan(0.85);
+  });
+
+  it('computes mobile 360-degree touch thumbstick steering, analog gas, drift-brake, and nitro', () => {
+    // Full forward thumbstick -> 100% throttle, zero steer
+    const straight = computeTouchJoystickInput({
+      carAngle: 0,
+      carSpeed: 400,
+      stickX: 1,
+      stickY: 0,
+      driftDown: false,
+      nitroDown: true,
+    });
+    expect(straight.throttle).toBe(1);
+    expect(straight.steer).toBe(0);
+    expect(straight.nitro).toBe(true);
+
+    // Released thumbstick inside deadzone -> smooth brake/coast
+    const idle = computeTouchJoystickInput({
+      carAngle: 0,
+      carSpeed: 400,
+      stickX: 0.03,
+      stickY: 0.02,
+      driftDown: false,
+      nitroDown: false,
+    });
+    expect(idle.throttle).toBe(0);
+    expect(idle.brake).toBeGreaterThan(0.3);
+
+    // Turning right + holding DRIFT pedal at high speed -> full steer + handbrake + trail brake
+    const drift = computeTouchJoystickInput({
+      carAngle: 0,
+      carSpeed: 680,
+      stickX: 0.4,
+      stickY: 0.9,
+      driftDown: true,
+      nitroDown: false,
+    });
+    expect(drift.steer).toBeGreaterThan(0.85);
+    expect(drift.handbrake).toBe(true);
+    expect(drift.brake).toBeGreaterThan(0.4);
   });
 
   it('locks finished standings permanently so finishing 2nd never drops when trailing AI finishes', () => {

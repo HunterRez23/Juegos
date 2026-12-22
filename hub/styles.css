@@ -651,8 +651,19 @@ kbd {
   .game-grid {
     grid-template-columns: 1fr;
   }
-  .meta-kbd-hint,
-  .bar-hide-btn {
+  .meta-kbd-hint {
     display: none;
+  }
+  .hub-bar {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .bar-btn {
+    padding: 0 8px;
+    font-size: 0.68rem;
+  }
+  .bar-tab {
+    padding: 0 7px;
+    font-size: 0.68rem;
   }
 }

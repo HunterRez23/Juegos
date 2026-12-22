@@ -98,6 +98,7 @@ export const RaceView: React.FC<RaceViewProps> = ({
   onExitToMenu,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const inputRef = useRef<RaceInputController | null>(null);
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
   const controlSchemeRef = useRef<ControlScheme>(controlScheme);
@@ -108,12 +109,48 @@ export const RaceView: React.FC<RaceViewProps> = ({
     savedNewGhost: boolean;
   } | null>(null);
 
+  // Mobile / Touch detection (automatically turns on virtual 360° thumbstick + DRIFT/NITRO pedals!)
+  const [isTouchUi, setIsTouchUi] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? Boolean(window.matchMedia?.('(pointer: coarse)').matches) : false,
+  );
+  const touchDrivenRef = useRef<boolean>(isTouchUi);
+  const [driftBtnActive, setDriftBtnActive] = useState(false);
+  const [nitroBtnActive, setNitroBtnActive] = useState(false);
+
+  // Floating 360° virtual thumbstick refs (direct DOM updates for silky 60–120Hz zero-lag feel!)
+  const stickPointerIdRef = useRef<number | null>(null);
+  const stickOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const stickRingElRef = useRef<HTMLDivElement | null>(null);
+  const stickKnobElRef = useRef<HTMLDivElement | null>(null);
+  const [stickVisible, setStickVisible] = useState(false);
+
   const track = getBuiltTrack(trackId);
   const is2P = mode === 'versus2p';
   const isLastGpRound = gpRoundIndex !== null && gpRoundIndex >= 3;
 
   useEffect(() => {
+    const onFirstTouch = () => {
+      touchDrivenRef.current = true;
+      setIsTouchUi(true);
+    };
+    window.addEventListener('touchstart', onFirstTouch, { passive: true, once: true });
+    return () => window.removeEventListener('touchstart', onFirstTouch);
+  }, []);
+
+  useEffect(() => {
     pausedRef.current = paused;
+    if (paused) {
+      stickPointerIdRef.current = null;
+      setStickVisible(false);
+      setDriftBtnActive(false);
+      setNitroBtnActive(false);
+      if (inputRef.current) {
+        inputRef.current.touch.stickX = 0;
+        inputRef.current.touch.stickY = 0;
+        inputRef.current.touch.driftDown = false;
+        inputRef.current.touch.nitroDown = false;
+      }
+    }
   }, [paused]);
 
   useEffect(() => {
@@ -161,6 +198,7 @@ export const RaceView: React.FC<RaceViewProps> = ({
         handleRestart();
       },
     });
+    inputRef.current = input;
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -172,6 +210,7 @@ export const RaceView: React.FC<RaceViewProps> = ({
     };
     resize();
     window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', resize);
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -185,7 +224,8 @@ export const RaceView: React.FC<RaceViewProps> = ({
 
       const p1Racer = engine.racers.find((r) => r.playerSlot === 1) ?? engine.racers[0];
       const scheme = controlSchemeRef.current;
-      const useMouse = scheme === 'mouse' || scheme === 'mouseHold';
+      const useTouch = touchDrivenRef.current && !is2P;
+      const useMouse = !useTouch && (scheme === 'mouse' || scheme === 'mouseHold');
       const holdGas = scheme === 'mouseHold';
 
       if (!pausedRef.current) {
@@ -202,7 +242,9 @@ export const RaceView: React.FC<RaceViewProps> = ({
                 is2P,
               )
             : null;
-          const p1In = useMouse
+          const p1In = useTouch
+            ? input.readPlayer1Touch(p1Racer.angle, p1Racer.speed)
+            : useMouse
             ? input.readPlayer1Mouse(
                 p1Racer.x,
                 p1Racer.y,
@@ -310,7 +352,9 @@ export const RaceView: React.FC<RaceViewProps> = ({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('orientationchange', resize);
       input.dispose();
+      inputRef.current = null;
       raceAudio.stopContinuous();
     };
   }, [
@@ -330,12 +374,199 @@ export const RaceView: React.FC<RaceViewProps> = ({
   const p1Hud = hud?.players[0] ?? null;
   const p2Hud = hud?.players[1] ?? null;
 
-  const isMouseMode = controlScheme === 'mouse' || controlScheme === 'mouseHold';
+  const isMouseMode = !isTouchUi && (controlScheme === 'mouse' || controlScheme === 'mouseHold');
   const hideOsCursor = isMouseMode && !paused && hud?.phase !== 'finished';
 
+  // Floating Multi-Touch 360° Analog Thumbstick Handlers (touch anywhere on the track!)
+  const MAX_STICK_PX = 54;
+
+  const handleTouchStickDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType !== 'touch' && !isTouchUi) return;
+    if (paused || hud?.phase === 'finished' || is2P) return;
+    if (stickPointerIdRef.current !== null) return;
+
+    touchDrivenRef.current = true;
+    if (!isTouchUi) setIsTouchUi(true);
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    stickPointerIdRef.current = e.pointerId;
+
+    const pad = 74;
+    const ox = Math.max(pad, Math.min(window.innerWidth - pad, e.clientX));
+    const oy = Math.max(pad, Math.min(window.innerHeight - pad, e.clientY));
+    stickOriginRef.current = { x: ox, y: oy };
+    setStickVisible(true);
+
+    if (stickRingElRef.current) {
+      stickRingElRef.current.style.left = `${ox}px`;
+      stickRingElRef.current.style.top = `${oy}px`;
+    }
+    if (stickKnobElRef.current) {
+      stickKnobElRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+    }
+    if (inputRef.current) {
+      inputRef.current.touch.active = true;
+      inputRef.current.touch.stickX = 0;
+      inputRef.current.touch.stickY = 0;
+    }
+  };
+
+  const handleTouchStickMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (stickPointerIdRef.current !== e.pointerId) return;
+    const { x: ox, y: oy } = stickOriginRef.current;
+    const rawDx = e.clientX - ox;
+    const rawDy = e.clientY - oy;
+    const dist = Math.hypot(rawDx, rawDy);
+    const clampedDist = Math.min(dist, MAX_STICK_PX);
+    const scale = dist > 1e-4 ? clampedDist / dist : 0;
+    const kx = rawDx * scale;
+    const ky = rawDy * scale;
+
+    if (stickKnobElRef.current) {
+      stickKnobElRef.current.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0px)`;
+    }
+    if (inputRef.current) {
+      inputRef.current.touch.active = true;
+      inputRef.current.touch.stickX = kx / MAX_STICK_PX;
+      inputRef.current.touch.stickY = ky / MAX_STICK_PX;
+    }
+  };
+
+  const handleTouchStickUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (stickPointerIdRef.current !== e.pointerId) return;
+    stickPointerIdRef.current = null;
+    setStickVisible(false);
+    if (stickKnobElRef.current) {
+      stickKnobElRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+    }
+    if (inputRef.current) {
+      inputRef.current.touch.stickX = 0;
+      inputRef.current.touch.stickY = 0;
+    }
+  };
+
+  const handleDriftDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    touchDrivenRef.current = true;
+    setDriftBtnActive(true);
+    if (inputRef.current) {
+      inputRef.current.touch.active = true;
+      inputRef.current.touch.driftDown = true;
+    }
+  };
+
+  const handleDriftUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    setDriftBtnActive(false);
+    if (inputRef.current) {
+      inputRef.current.touch.driftDown = false;
+    }
+  };
+
+  const handleNitroDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    touchDrivenRef.current = true;
+    setNitroBtnActive(true);
+    if (inputRef.current) {
+      inputRef.current.touch.active = true;
+      inputRef.current.touch.nitroDown = true;
+    }
+  };
+
+  const handleNitroUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    setNitroBtnActive(false);
+    if (inputRef.current) {
+      inputRef.current.touch.nitroDown = false;
+    }
+  };
+
   return (
-    <div className="race-viewport">
-      <canvas ref={canvasRef} className={`race-canvas ${hideOsCursor ? 'is-mouse-driving' : ''}`} />
+    <div className={`race-viewport ${isTouchUi ? 'is-touch-ui' : ''}`}>
+      <canvas
+        ref={canvasRef}
+        className={`race-canvas ${hideOsCursor ? 'is-mouse-driving' : ''}`}
+        onPointerDown={handleTouchStickDown}
+        onPointerMove={handleTouchStickMove}
+        onPointerUp={handleTouchStickUp}
+        onPointerCancel={handleTouchStickUp}
+      />
+
+      {/* Compact Mobile Top-Center Race Strip (leaves bottom corners 100% open for thumbs!) */}
+      {isTouchUi && !is2P && p1Hud && (
+        <div className="mobile-top-telemetry">
+          <span className="mob-pos">{ordinal(p1Hud.position)}/{p1Hud.totalRacers}</span>
+          <span className="mob-sep">·</span>
+          <span className="mob-lap mono">L{p1Hud.lap}/{hud?.totalLaps}</span>
+          <span className="mob-sep">·</span>
+          <span className="mob-spd mono">{p1Hud.speedKmh} <small>KM/H</small></span>
+        </div>
+      )}
+
+      {/* Multi-Touch Mobile Controls Overlay (Floating 360° Thumbstick + DRIFT & NITRO Pedals) */}
+      {isTouchUi && !is2P && !paused && hud?.phase !== 'finished' && (
+        <>
+          {/* Resting Ghost Thumbstick Guide at Bottom-Left (visible until thumb touches!) */}
+          <div className={`touch-stick-hint ${stickVisible ? 'is-hidden' : ''}`} aria-hidden="true">
+            <div className="touch-stick-ghost-ring">
+              <div className="touch-stick-ghost-knob" />
+            </div>
+            <span>DRAG TO STEER</span>
+          </div>
+
+          {/* Dynamic Floating 360° Thumbstick centered wherever your left thumb lands! */}
+          <div
+            ref={stickRingElRef}
+            className={`touch-stick-live ${stickVisible ? 'is-active' : ''}`}
+            aria-hidden="true"
+          >
+            <div className="touch-stick-deadzone" />
+            <div ref={stickKnobElRef} className="touch-stick-knob" />
+          </div>
+
+          {/* Independent Right-Thumb Multi-Touch DRIFT & NITRO Action Pedals */}
+          <div className="touch-pedals-dock">
+            <button
+              type="button"
+              className={`touch-pedal pedal-nitro ${nitroBtnActive ? 'is-pressed' : ''} ${
+                (p1Hud?.nitro ?? 0) < 12 ? 'is-low' : ''
+              }`}
+              onPointerDown={handleNitroDown}
+              onPointerUp={handleNitroUp}
+              onPointerCancel={handleNitroUp}
+              aria-label="Nitro Boost"
+            >
+              <svg className="pedal-ring-svg" viewBox="0 0 76 76" aria-hidden="true">
+                <circle cx="38" cy="38" r="34" className="pedal-ring-bg" />
+                <circle
+                  cx="38"
+                  cy="38"
+                  r="34"
+                  className="pedal-ring-fill"
+                  strokeDasharray={213.6}
+                  strokeDashoffset={213.6 * (1 - (p1Hud?.nitro ?? 0) / 100)}
+                />
+              </svg>
+              <Flame size={20} />
+              <span>NITRO</span>
+            </button>
+
+            <button
+              type="button"
+              className={`touch-pedal pedal-drift ${driftBtnActive ? 'is-pressed' : ''}`}
+              onPointerDown={handleDriftDown}
+              onPointerUp={handleDriftUp}
+              onPointerCancel={handleDriftUp}
+              aria-label="Brake and Drift"
+            >
+              <strong>DRIFT</strong>
+              <span>BRAKE</span>
+            </button>
+          </div>
+        </>
+      )}
 
       {/* Top HUD Bar */}
       <div className="hud-top-row">
@@ -569,7 +800,11 @@ export const RaceView: React.FC<RaceViewProps> = ({
             </div>
 
             <div className="pause-controls-box">
-              {is2P ? (
+              {isTouchUi && !is2P ? (
+                <div>
+                  <strong>Touch Controls:</strong> Drag anywhere on screen for 360° Steer &amp; Speed · Hold <strong>DRIFT</strong> to brake &amp; slide turns · Hold <strong>NITRO</strong> to boost
+                </div>
+              ) : is2P ? (
                 <>
                   <div>
                     <strong className="p1-tag">P1</strong>{' '}
