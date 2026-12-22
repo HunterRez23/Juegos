@@ -1,0 +1,1414 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, Crosshair, Footprints, Move } from 'lucide-react';
+import { AiShotPlan, computeAiShot } from '../game/ai';
+import { computeAimPrediction } from '../game/aiming';
+import { billiardAudio } from '../game/audio';
+import {
+  areBallsMoving,
+  createEmptyShotTelemetry,
+  findNearestValidSpot,
+  isValidCueBallPlacement,
+  stepPoolPhysics,
+  strikeCueBall,
+} from '../game/physics';
+import {
+  evaluateTurnOutcome,
+  getLegalTargetIds,
+  getLowestRemainingBallId,
+  isPlayerOnEightBall,
+} from '../game/rules';
+import {
+  CameraMode3D,
+  getStanceHalfArcRad,
+  MAX_TABLE_STAND_DIST_M,
+  PoolScene3D,
+} from '../game/scene3d';
+import {
+  BALL_R,
+  FOOT_SPOT_X,
+  FOOT_SPOT_Y,
+  getTableTheme,
+  HEAD_STRING_X,
+  PLAY_H,
+  POCKETS,
+} from '../game/table';
+import {
+  AimGuideLevel,
+  BallState,
+  CueSpin,
+  PoolMatchState,
+  ShotTelemetry,
+  TableThemeId,
+  Vec2,
+} from '../game/types';
+
+interface PoolScene3DCanvasProps {
+  ballsRef: React.MutableRefObject<BallState[]>;
+  match: PoolMatchState;
+  spin: CueSpin;
+  themeId: TableThemeId;
+  aimGuideLevel: AimGuideLevel;
+  rackVersion: number;
+  cameraMode: CameraMode3D;
+  aimAngleRef: React.MutableRefObject<number>;
+  telemetryRef: React.MutableRefObject<ShotTelemetry>;
+  shotLegalTargetsRef: React.MutableRefObject<number[]>;
+  shotWasOnEightRef: React.MutableRefObject<boolean>;
+  aiPlanRef: React.MutableRefObject<AiShotPlan | null>;
+  onCameraModeChange: (mode: CameraMode3D) => void;
+  onSyncBallsUi: (balls: BallState[]) => void;
+  onMatchUpdate: (updater: (prev: PoolMatchState) => PoolMatchState) => void;
+  onResetSpin: () => void;
+}
+
+interface PendingStroke {
+  angle: number;
+  power: number;
+  spin: CueSpin;
+  calledPocketOverride?: number | null;
+  progress: number;
+  startPull: number;
+  hasStruck: boolean;
+  fadeProgress: number;
+}
+
+function normalizeAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
+  ballsRef,
+  match,
+  spin,
+  themeId,
+  aimGuideLevel,
+  rackVersion,
+  cameraMode,
+  aimAngleRef,
+  telemetryRef,
+  shotLegalTargetsRef,
+  shotWasOnEightRef,
+  aiPlanRef,
+  onCameraModeChange,
+  onSyncBallsUi,
+  onMatchUpdate,
+  onResetSpin,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scene3dRef = useRef<PoolScene3D | null>(null);
+
+  const matchRef = useRef(match);
+  const spinRef = useRef(spin);
+  const aimGuideLevelRef = useRef(aimGuideLevel);
+  const cameraModeRef = useRef<CameraMode3D>(cameraMode);
+
+  // Aiming & cue stroke state (aimAngleRef shared with 2D view!)
+  const visualAngleRef = useRef(aimAngleRef.current);
+  // Planted physical stance anchor & adaptive reach arc (side-rail lean +-55° to end-rail bridge +-22°)
+  const stanceCenterAngleRef = useRef(aimAngleRef.current);
+  const stanceHalfArcRef = useRef(getStanceHalfArcRad(1.38));
+  const stanceIsBridgeRef = useRef(false);
+  const atStanceLimitRef = useRef(false);
+  const pullPowerRef = useRef(0);
+  const pendingStrokeRef = useRef<PendingStroke | null>(null);
+
+  // Live HUD feedback for realistic table-side reach & stance arc limits
+  const [reachToast, setReachToast] = useState<string | null>(null);
+  const reachToastTimerRef = useRef<number | null>(null);
+  const [walkReachInfo, setWalkReachInfo] = useState<{
+    atTable: boolean;
+    isBridge: boolean;
+    railDistM: number;
+  }>({
+    atTable: true,
+    isBridge: false,
+    railDistM: 0.6,
+  });
+  const [aimStanceUi, setAimStanceUi] = useState<{
+    degOffset: number;
+    maxDeg: number;
+    isBridge: boolean;
+    atLimit: boolean;
+  }>({
+    degOffset: 0,
+    maxDeg: 40,
+    isBridge: false,
+    atLimit: false,
+  });
+  const lastHudSyncRef = useRef(0);
+
+  const showReachNotice = useCallback((msg: string) => {
+    setReachToast(msg);
+    if (reachToastTimerRef.current !== null) {
+      window.clearTimeout(reachToastTimerRef.current);
+    }
+    reachToastTimerRef.current = window.setTimeout(() => {
+      setReachToast(null);
+      reachToastTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  /**
+   * Clamps any 3D Aim rotation strictly within your realistic physical stance arc from the
+   * rail where your feet are planted (side-rail lean up to +-55 deg, end-rail bridge +-22 deg)!
+   */
+  const applyStanceClampedAim = useCallback(
+    (candidateAngle: number) => {
+      const maxArc = stanceHalfArcRef.current;
+      const offset = normalizeAngle(candidateAngle - stanceCenterAngleRef.current);
+      const hitLimit = Math.abs(offset) >= maxArc - 0.002;
+      const clamped = Math.max(-maxArc, Math.min(maxArc, offset));
+      aimAngleRef.current = normalizeAngle(stanceCenterAngleRef.current + clamped);
+      atStanceLimitRef.current = hitLimit;
+    },
+    [aimAngleRef],
+  );
+
+  // Pointer drag states
+  const keysHeldRef = useRef<Set<string>>(new Set());
+  const isWalkLookingRef = useRef(false);
+  const isAimDraggingRef = useRef(false);
+  const aimDragMovedRef = useRef(false);
+  const lastClientPosRef = useRef<Vec2 | null>(null);
+  const lastSlatePosRef = useRef<Vec2 | null>(null);
+
+  const isPullingRef = useRef(false);
+  const pullStartYRef = useRef(0);
+  const spaceChargingRef = useRef(false);
+  const spaceDirRef = useRef(1);
+
+  // Break-shot cue ball drag / Ball-in-Hand state
+  const isDraggingCueRef = useRef(false);
+  const bihPreviewRef = useRef<Vec2>({ x: HEAD_STRING_X - 20, y: PLAY_H / 2 });
+  const hoverClientPosRef = useRef<Vec2 | null>(null);
+  const bihPointerDownPosRef = useRef<Vec2 | null>(null);
+  const bihLookDraggedRef = useRef(false);
+  const bihDownButtonRef = useRef<number>(-1);
+  const [placingBreakCue, setPlacingBreakCue] = useState(false);
+  const placingBreakCueRef = useRef(false);
+
+  // AI shot animation timer
+  const aiTimerRef = useRef(0);
+
+  // Direct DOM refs for zero-rerender vertical SHOOT power slider
+  const powerBarRef = useRef<HTMLDivElement | null>(null);
+  const powerBarDraggingRef = useRef(false);
+  const powerFillElRef = useRef<HTMLDivElement | null>(null);
+  const powerKnobElRef = useRef<HTMLDivElement | null>(null);
+  const powerLabelElRef = useRef<HTMLSpanElement | null>(null);
+  const [powerBarInteractive, setPowerBarInteractive] = useState(true);
+
+  const setPowerUi = useCallback((power01: number) => {
+    const pct = Math.max(0, Math.min(100, Math.round(power01 * 100)));
+    if (powerFillElRef.current) powerFillElRef.current.style.height = `${pct}%`;
+    if (powerKnobElRef.current) powerKnobElRef.current.style.top = `${pct}%`;
+    if (powerLabelElRef.current) powerLabelElRef.current.textContent = `${pct}%`;
+  }, []);
+
+  useEffect(() => {
+    matchRef.current = match;
+    const humanCanShoot =
+      match.phase === 'aiming' &&
+      !match.ballInHand &&
+      !placingBreakCueRef.current &&
+      (match.mode !== 'ai' || match.currentPlayer === 1);
+    setPowerBarInteractive(humanCanShoot);
+  }, [match, placingBreakCue]);
+
+  useEffect(() => {
+    spinRef.current = spin;
+  }, [spin]);
+
+  useEffect(() => {
+    aimGuideLevelRef.current = aimGuideLevel;
+  }, [aimGuideLevel]);
+
+  useEffect(() => {
+    placingBreakCueRef.current = placingBreakCue;
+  }, [placingBreakCue]);
+
+  // Smoothly validate you're standing at the table & lock your real physical stance cone!
+  useEffect(() => {
+    const prevMode = cameraModeRef.current;
+    const s3d = scene3dRef.current;
+    if (!s3d) {
+      cameraModeRef.current = cameraMode;
+      return;
+    }
+
+    const cueBall = ballsRef.current.find((b) => b.id === 0);
+    if (prevMode === 'walk' && cameraMode === 'aim' && cueBall && !cueBall.pocketed) {
+      const railDistM = s3d.getDistanceToTableRail();
+      if (railDistM > MAX_TABLE_STAND_DIST_M) {
+        // Only block if you're standing far away in the lounge away from the pool table!
+        showReachNotice('Walk up to the table rail (WASD) to take your stance');
+        onCameraModeChange('walk');
+        return;
+      }
+
+      // Compute natural stance arc from your side of the table:
+      // - Standing at the left/right end rail: long bridge stance (+-22°) lets you shoot any length down the table!
+      // - Standing beside a side rail next to the cue ball: lean-over stance (up to +-55°) lets you shoot straight along the rail!
+      const cueDistM = s3d.getDistanceToCue(cueBall);
+      const approachAngle = s3d.getApproachAngleToCue(cueBall);
+      const halfArc = getStanceHalfArcRad(cueDistM);
+      const isBridge = cueDistM > 1.72;
+
+      stanceCenterAngleRef.current = approachAngle;
+      stanceHalfArcRef.current = halfArc;
+      stanceIsBridgeRef.current = isBridge;
+
+      // If you were looking toward an object ball within your lean/bridge arc, drop straight onto that line!
+      const lookAngle = s3d.getWalkLookAngle();
+      const lookDiff = normalizeAngle(lookAngle - approachAngle);
+      const clampedStart =
+        Math.abs(lookDiff) <= halfArc + 0.18
+          ? normalizeAngle(approachAngle + Math.max(-halfArc, Math.min(halfArc, lookDiff)))
+          : approachAngle;
+
+      aimAngleRef.current = clampedStart;
+      visualAngleRef.current = clampedStart;
+      atStanceLimitRef.current = false;
+      setAimStanceUi({
+        degOffset: Math.round((normalizeAngle(clampedStart - approachAngle) * 180) / Math.PI),
+        maxDeg: Math.round((halfArc * 180) / Math.PI),
+        isBridge,
+        atLimit: false,
+      });
+    } else if (prevMode === 'aim' && cameraMode === 'walk' && cueBall && !cueBall.pocketed) {
+      // Stand right back up where your feet were planted facing your line!
+      s3d.faceCueBallInWalk(cueBall);
+      atStanceLimitRef.current = false;
+    }
+
+    cameraModeRef.current = cameraMode;
+    s3d.camRig.mode = cameraMode;
+  }, [cameraMode, ballsRef, aimAngleRef, onCameraModeChange, showReachNotice]);
+
+  // Cleanup reach toast timer on unmount
+  useEffect(() => {
+    return () => {
+      if (reachToastTimerRef.current !== null) {
+        window.clearTimeout(reachToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Reset cleanly on fresh rack (skip initial mount if returning mid-game from 2D view!)
+  const prevRackVersionRef = useRef(rackVersion);
+  useEffect(() => {
+    if (prevRackVersionRef.current === rackVersion) return;
+    prevRackVersionRef.current = rackVersion;
+    aimAngleRef.current = 0;
+    visualAngleRef.current = 0;
+    stanceCenterAngleRef.current = 0;
+    atStanceLimitRef.current = false;
+    pullPowerRef.current = 0;
+    isAimDraggingRef.current = false;
+    isWalkLookingRef.current = false;
+    isDraggingCueRef.current = false;
+    isPullingRef.current = false;
+    pendingStrokeRef.current = null;
+    aiPlanRef.current = null;
+    aiTimerRef.current = 0;
+    setPlacingBreakCue(false);
+    bihPreviewRef.current = { x: HEAD_STRING_X - 20, y: PLAY_H / 2 };
+    setPowerUi(0);
+    scene3dRef.current?.resetBallOrientations(ballsRef.current);
+    scene3dRef.current?.resetWalkForBreak();
+    if (cameraModeRef.current === 'aim') {
+      onCameraModeChange('walk');
+    }
+  }, [rackVersion, ballsRef, setPowerUi, aimAngleRef, aiPlanRef, onCameraModeChange]);
+
+  // Live theme switch on 3D table
+  useEffect(() => {
+    scene3dRef.current?.setTheme(getTableTheme(themeId));
+  }, [themeId]);
+
+  const beginCueStroke = useCallback(
+    (angle: number, power: number, shotSpin: CueSpin, calledPocketOverride?: number | null) => {
+      if (pendingStrokeRef.current) return;
+      const clamped = Math.max(0.06, Math.min(1, power));
+      aimAngleRef.current = angle;
+      visualAngleRef.current = angle;
+      isAimDraggingRef.current = false;
+      isPullingRef.current = false;
+
+      pendingStrokeRef.current = {
+        angle,
+        power: clamped,
+        spin: { ...shotSpin },
+        calledPocketOverride,
+        progress: 0,
+        startPull: Math.max(clamped, pullPowerRef.current),
+        hasStruck: false,
+        fadeProgress: 0,
+      };
+    },
+    [],
+  );
+
+  // Keyboard: WASD walk / Aim orbit + height, F toggle Walk<->Aim, V toggle Top View, Space shoot
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+
+      const code = e.code;
+      keysHeldRef.current.add(code);
+
+      if (code === 'Space') {
+        e.preventDefault();
+        const m = matchRef.current;
+        const canShoot =
+          m.phase === 'aiming' &&
+          !m.ballInHand &&
+          !placingBreakCueRef.current &&
+          !pendingStrokeRef.current &&
+          (m.mode !== 'ai' || m.currentPlayer === 1);
+        if (canShoot && !e.repeat) {
+          // If walking when pressing Space, smoothly step into Aim stance first!
+          if (cameraModeRef.current === 'walk') {
+            onCameraModeChange('aim');
+            return;
+          }
+          spaceChargingRef.current = true;
+          spaceDirRef.current = 1;
+          pullPowerRef.current = 0.08;
+          setPowerUi(0.08);
+        }
+        return;
+      }
+
+      if (code === 'Escape') {
+        if (isPullingRef.current || spaceChargingRef.current) {
+          isPullingRef.current = false;
+          spaceChargingRef.current = false;
+          pullPowerRef.current = 0;
+          setPowerUi(0);
+        } else if (placingBreakCueRef.current) {
+          setPlacingBreakCue(false);
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysHeldRef.current.delete(e.code);
+      if (e.code === 'Space' && spaceChargingRef.current) {
+        spaceChargingRef.current = false;
+        const power = pullPowerRef.current;
+        if (power >= 0.06 && matchRef.current.phase === 'aiming') {
+          beginCueStroke(aimAngleRef.current, power, spinRef.current);
+        } else {
+          pullPowerRef.current = 0;
+          setPowerUi(0);
+        }
+      }
+    };
+
+    const onBlur = () => {
+      keysHeldRef.current.clear();
+      isWalkLookingRef.current = false;
+      isAimDraggingRef.current = false;
+      isDraggingCueRef.current = false;
+      isPullingRef.current = false;
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [beginCueStroke, onCameraModeChange, setPowerUi]);
+
+  // Trigger AI shot planning cleanly on AI's turn
+  useEffect(() => {
+    if (match.mode === 'ai' && match.currentPlayer === 2 && match.phase === 'aiming') {
+      aiTimerRef.current = 0;
+      const legal = getLegalTargetIds(
+        ballsRef.current,
+        match.variant,
+        2,
+        match.groups,
+        match.isBreakShot,
+      );
+      const plan = computeAiShot({
+        balls: ballsRef.current,
+        variant: match.variant,
+        legalTargetIds: legal,
+        difficulty: match.aiDifficulty,
+        isBreakShot: match.isBreakShot,
+        ballInHand: match.ballInHand,
+        behindHeadString: match.behindHeadString,
+      });
+      aiPlanRef.current = plan;
+      onMatchUpdate((prev) => ({
+        ...prev,
+        phase: 'aiThinking',
+        statusBanner: `${prev.playerNames[1]} is lining up a shot...`,
+        statusTone: 'neutral',
+      }));
+    }
+  }, [
+    match.mode,
+    match.currentPlayer,
+    match.phase,
+    match.variant,
+    match.groups,
+    match.isBreakShot,
+    match.aiDifficulty,
+    match.ballInHand,
+    match.behindHeadString,
+    ballsRef,
+    onMatchUpdate,
+  ]);
+
+  // Main Three.js + 720Hz Physics Loop
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const s3d = new PoolScene3D(canvas, getTableTheme(themeId));
+    s3d.camRig.mode = cameraModeRef.current;
+    s3d.resetBallOrientations(ballsRef.current);
+    const cbInit = ballsRef.current.find((b) => b.id === 0);
+    if (cbInit && !cbInit.pocketed) {
+      if (cameraModeRef.current === 'aim') {
+        // Returning directly from 2D View into Aim 3D: plant feet behind current aim angle!
+        stanceCenterAngleRef.current = aimAngleRef.current;
+        s3d.syncWalkBehindCue(cbInit, aimAngleRef.current);
+        const dM = s3d.getDistanceToCue(cbInit);
+        stanceHalfArcRef.current = getStanceHalfArcRad(dM);
+        stanceIsBridgeRef.current = dM > 1.72;
+      } else if (cameraModeRef.current === 'walk' && matchRef.current.shotCount > 0) {
+        s3d.syncWalkBehindCue(cbInit, aimAngleRef.current);
+      }
+    }
+    scene3dRef.current = s3d;
+
+    const handleResize = () => {
+      const rect = container.getBoundingClientRect();
+      s3d.resize(rect.width, rect.height);
+    };
+    handleResize();
+    const ro = new ResizeObserver(handleResize);
+    ro.observe(container);
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    let accum = 0;
+    const FIXED_DT = 1 / 60;
+
+    const frame = (now: number) => {
+      const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      const m = matchRef.current;
+      const balls = ballsRef.current;
+      const keys = keysHeldRef.current;
+      const mode = cameraModeRef.current;
+      const fineShift = keys.has('ShiftLeft') || keys.has('ShiftRight');
+
+      // 1. Process Continuous Keyboard Movement / Aiming per Camera Mode
+      if (mode === 'walk') {
+        const fwd =
+          (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
+          (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+        const strafe =
+          (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+          (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+        const crouch = keys.has('KeyC') || fineShift;
+        s3d.moveWalkPlayer(fwd, strafe, crouch, rawDt);
+
+        if (keys.has('KeyQ')) s3d.camRig.walkYaw += 1.65 * rawDt;
+        if (keys.has('KeyE')) s3d.camRig.walkYaw -= 1.65 * rawDt;
+      } else if (
+        mode === 'aim' &&
+        m.phase === 'aiming' &&
+        !pendingStrokeRef.current &&
+        (m.mode !== 'ai' || m.currentPlayer === 1)
+      ) {
+        // Fine-pivot cue smoothly WITHIN your realistic +-18 deg planted stance cone!
+        const turnDir =
+          (keys.has('KeyD') || keys.has('ArrowRight') || keys.has('KeyE') ? 1 : 0) -
+          (keys.has('KeyA') || keys.has('ArrowLeft') || keys.has('KeyQ') ? 1 : 0);
+        if (turnDir !== 0) {
+          const turnSpeed = fineShift ? 0.12 : 0.48;
+          applyStanceClampedAim(aimAngleRef.current + turnDir * turnSpeed * rawDt);
+        }
+
+        // In AIM stance, W leans lower down onto the cue shaft, S rises up for higher angle!
+        const elev =
+          (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) -
+          (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
+        if (elev !== 0) {
+          s3d.camRig.aimHeight = Math.max(
+            0.04,
+            Math.min(1, s3d.camRig.aimHeight + elev * 0.9 * rawDt),
+          );
+        }
+      }
+
+      // Smooth visual angle interpolation
+      const angleDelta = normalizeAngle(aimAngleRef.current - visualAngleRef.current);
+      visualAngleRef.current = normalizeAngle(
+        visualAngleRef.current + angleDelta * Math.min(1, 1 - Math.exp(-36 * rawDt)),
+      );
+
+      // Spacebar oscillating power bar
+      if (spaceChargingRef.current && m.phase === 'aiming' && !pendingStrokeRef.current) {
+        pullPowerRef.current += spaceDirRef.current * rawDt * 1.1;
+        if (pullPowerRef.current >= 1) {
+          pullPowerRef.current = 1;
+          spaceDirRef.current = -1;
+        } else if (pullPowerRef.current <= 0.08) {
+          pullPowerRef.current = 0.08;
+          spaceDirRef.current = 1;
+        }
+        setPowerUi(pullPowerRef.current);
+      }
+
+      // 2. AI Smooth Line-up & Backswing
+      if (m.phase === 'aiThinking' && aiPlanRef.current && !pendingStrokeRef.current) {
+        const plan = aiPlanRef.current;
+        const cue = balls.find((b) => b.id === 0);
+        if (cue && m.ballInHand && plan.cueBallPlacement) {
+          cue.pocketed = false;
+          cue.dropping = false;
+          cue.x = plan.cueBallPlacement.x;
+          cue.y = plan.cueBallPlacement.y;
+          onMatchUpdate((prev) => ({ ...prev, ballInHand: false, behindHeadString: false }));
+        }
+
+        aiTimerRef.current += rawDt;
+        const diff = normalizeAngle(plan.angle - aimAngleRef.current);
+        aimAngleRef.current = normalizeAngle(aimAngleRef.current + diff * Math.min(1, rawDt * 7.5));
+
+        if (aiTimerRef.current > 0.65) {
+          const strokeT = Math.min(1, (aiTimerRef.current - 0.65) / 0.45);
+          const eased = 1 - Math.pow(1 - strokeT, 2);
+          pullPowerRef.current = plan.power * eased;
+          setPowerUi(pullPowerRef.current);
+        }
+
+        if (aiTimerRef.current >= 1.15) {
+          const toFire = plan;
+          aiPlanRef.current = null;
+          beginCueStroke(toFire.angle, toFire.power, toFire.spin, toFire.calledPocketId);
+        }
+      }
+
+      // 3. Smooth 3D Physical Cue Forward Stroke + Chalk Puff
+      let cueStrokeOffsetPx = 0;
+      let cueOpacity = 1;
+      const stroke = pendingStrokeRef.current;
+      if (stroke) {
+        if (!stroke.hasStruck) {
+          stroke.progress = Math.min(1, stroke.progress + rawDt / 0.085);
+          const easeIn = stroke.progress * stroke.progress;
+          pullPowerRef.current = stroke.startPull * (1 - easeIn);
+          cueStrokeOffsetPx = -7 * easeIn;
+
+          if (stroke.progress >= 1) {
+            stroke.hasStruck = true;
+            pullPowerRef.current = 0;
+            setPowerUi(0);
+
+            const legalTargets = getLegalTargetIds(
+              balls,
+              m.variant,
+              m.currentPlayer,
+              m.groups,
+              m.isBreakShot,
+            );
+            const onEight =
+              m.variant === '8ball' &&
+              isPlayerOnEightBall(balls, m.groups[m.currentPlayer - 1]);
+            shotLegalTargetsRef.current = legalTargets;
+            shotWasOnEightRef.current = onEight;
+            telemetryRef.current = createEmptyShotTelemetry();
+
+            const cueBall = balls.find((b) => b.id === 0);
+            if (cueBall) {
+              s3d.spawnChalkPuff(
+                cueBall.x - Math.cos(stroke.angle) * BALL_R,
+                cueBall.y - Math.sin(stroke.angle) * BALL_R,
+                stroke.angle,
+                stroke.power,
+              );
+            }
+
+            const cueEv = strikeCueBall(balls, stroke.angle, stroke.power, stroke.spin);
+            billiardAudio.playEvents([cueEv]);
+            if (stroke.power > 0.72) {
+              s3d.triggerImpactShake((stroke.power - 0.72) / 0.28);
+            }
+
+            onMatchUpdate((prev) => ({
+              ...prev,
+              phase: 'shooting',
+              calledPocketId:
+                stroke.calledPocketOverride !== undefined
+                  ? stroke.calledPocketOverride
+                  : prev.calledPocketId,
+              shotCount: prev.shotCount + 1,
+            }));
+          }
+        } else {
+          stroke.fadeProgress = Math.min(1, stroke.fadeProgress + rawDt / 0.25);
+          cueStrokeOffsetPx = -7 - Math.sin(stroke.fadeProgress * Math.PI * 0.5) * 16;
+          cueOpacity = Math.max(0, 1 - stroke.fadeProgress);
+          if (stroke.fadeProgress >= 1) {
+            pendingStrokeRef.current = null;
+          }
+        }
+      }
+
+      // 4. 720Hz Sub-Stepped Billiard Physics
+      if (m.phase === 'shooting') {
+        accum += rawDt;
+        while (accum >= FIXED_DT) {
+          const soundEvents = stepPoolPhysics(balls, FIXED_DT, telemetryRef.current);
+          if (soundEvents.length > 0) {
+            billiardAudio.playEvents(soundEvents);
+            for (const ev of soundEvents) {
+              if (ev.type === 'ball' && ev.intensity > 0.78) {
+                s3d.triggerImpactShake((ev.intensity - 0.78) * 2.4);
+              }
+            }
+          }
+          accum -= FIXED_DT;
+        }
+
+        if (!areBallsMoving(balls)) {
+          const tel = telemetryRef.current;
+          const cue = balls.find((b) => b.id === 0)!;
+
+          if (m.mode === 'practice') {
+            if (tel.cueBallScratched || cue.pocketed) {
+              const spot = findNearestValidSpot(balls, HEAD_STRING_X - 20, PLAY_H / 2, false);
+              cue.pocketed = false;
+              cue.dropping = false;
+              cue.x = spot.x;
+              cue.y = spot.y;
+              bihPreviewRef.current = { x: spot.x, y: spot.y };
+            }
+            onSyncBallsUi([...balls]);
+            onResetSpin();
+            // Real-life rhythm: stand back up into Walk 3D looking at where the cue ball stopped
+            // so you walk around the table to line up your next shot!
+            s3d.faceCueBallInWalk(cue);
+            if (cameraModeRef.current === 'aim') {
+              onCameraModeChange('walk');
+            }
+            onMatchUpdate((prev) => ({
+              ...prev,
+              isBreakShot: false,
+              ballInHand: tel.cueBallScratched,
+              behindHeadString: false,
+              phase: 'aiming',
+              statusBanner: tel.cueBallScratched
+                ? 'Scratch — click felt to place cue ball'
+                : tel.pocketedIds.length > 0
+                ? `Pocketed #${tel.pocketedIds.join(', #')} · Walk to your next angle (WASD) & press F`
+                : 'Practice Mode · Walk around (WASD) to line up your body & press F to aim',
+              statusTone: tel.cueBallScratched ? 'foul' : tel.pocketedIds.length > 0 ? 'good' : 'neutral',
+            }));
+          } else {
+            const outcome = evaluateTurnOutcome({
+              balls,
+              variant: m.variant,
+              currentPlayer: m.currentPlayer,
+              groups: m.groups,
+              isBreakShot: m.isBreakShot,
+              calledPocketId: m.calledPocketId,
+              legalTargetsAtShotStart: shotLegalTargetsRef.current,
+              wasOnEightBallAtStart: shotWasOnEightRef.current,
+              telemetry: tel,
+              playerNames: m.playerNames,
+            });
+
+            for (const respotId of outcome.respottedBalls) {
+              const rb = balls.find((b) => b.id === respotId);
+              if (rb) {
+                const spot = findNearestValidSpot(balls, FOOT_SPOT_X, FOOT_SPOT_Y, false);
+                rb.pocketed = false;
+                rb.dropping = false;
+                rb.dropProgress = 0;
+                rb.x = spot.x;
+                rb.y = spot.y;
+                rb.vx = 0;
+                rb.vy = 0;
+              }
+            }
+
+            if (tel.cueBallScratched || cue.pocketed) {
+              const spot = findNearestValidSpot(
+                balls,
+                HEAD_STRING_X - 24,
+                PLAY_H / 2,
+                outcome.behindHeadString,
+              );
+              cue.pocketed = false;
+              cue.dropping = false;
+              cue.dropProgress = 0;
+              cue.x = spot.x;
+              cue.y = spot.y;
+              cue.vx = 0;
+              cue.vy = 0;
+              bihPreviewRef.current = { x: spot.x, y: spot.y };
+            } else if (outcome.ballInHand) {
+              bihPreviewRef.current = { x: cue.x, y: cue.y };
+            }
+
+            onSyncBallsUi([...balls]);
+            onResetSpin();
+
+            // Naturally stand up into Walk 3D facing the cue ball's new spot so you physically walk to your next shot!
+            s3d.faceCueBallInWalk(cue);
+            if (cameraModeRef.current === 'aim') {
+              onCameraModeChange('walk');
+            }
+
+            onMatchUpdate((prev) => ({
+              ...prev,
+              currentPlayer: outcome.nextPlayer,
+              groups: outcome.assignedGroups,
+              isBreakShot: false,
+              ballInHand: outcome.winner ? false : outcome.ballInHand,
+              behindHeadString: outcome.behindHeadString,
+              calledPocketId: null,
+              phase: outcome.winner ? 'gameOver' : 'aiming',
+              winner: outcome.winner,
+              winReason: outcome.winReason,
+              statusBanner: outcome.headline,
+              statusTone: outcome.winner
+                ? 'win'
+                : outcome.foul
+                ? 'foul'
+                : outcome.keepTurn
+                ? 'good'
+                : 'neutral',
+              p1Wins: prev.p1Wins + (outcome.winner === 1 ? 1 : 0),
+              p2Wins: prev.p2Wins + (outcome.winner === 2 ? 1 : 0),
+            }));
+          }
+        }
+      } else {
+        accum = 0;
+      }
+
+      // 5. Render 3D Scene Frame
+      const draggingCue = isDraggingCueRef.current || placingBreakCueRef.current;
+      const bihActive =
+        (m.ballInHand || draggingCue) &&
+        m.phase === 'aiming' &&
+        (m.mode !== 'ai' || m.currentPlayer === 1);
+      const bihBehindLine = draggingCue ? true : m.behindHeadString;
+
+      // Continuously re-project cue ball preview as you walk (WASD) or turn (Q/E) around the table!
+      if (bihActive && !isWalkLookingRef.current && hoverClientPosRef.current && canvasRef.current) {
+        const pt = s3d.screenToSlate(
+          hoverClientPosRef.current.x,
+          hoverClientPosRef.current.y,
+          canvasRef.current.getBoundingClientRect(),
+        );
+        if (pt) {
+          const maxX = bihBehindLine ? HEAD_STRING_X - BALL_R * 0.2 : 1000 - BALL_R - 2;
+          const cx = Math.max(BALL_R + 2, Math.min(maxX, pt.x));
+          const cy = Math.max(BALL_R + 2, Math.min(PLAY_H - BALL_R - 2, pt.y));
+          bihPreviewRef.current = { x: cx, y: cy };
+          const cue = balls.find((b) => b.id === 0);
+          if (cue && isValidCueBallPlacement(balls, cx, cy, bihBehindLine)) {
+            cue.x = cx;
+            cue.y = cy;
+          }
+        }
+      }
+      const bihValid = bihActive
+        ? isValidCueBallPlacement(
+            balls,
+            bihPreviewRef.current.x,
+            bihPreviewRef.current.y,
+            bihBehindLine,
+          )
+        : true;
+
+      const showCue =
+        (m.phase === 'aiming' || m.phase === 'aiThinking' || pendingStrokeRef.current !== null) &&
+        !bihActive &&
+        (mode !== 'walk' || m.phase === 'aiThinking' || pendingStrokeRef.current !== null);
+
+      const legalTargets = getLegalTargetIds(
+        balls,
+        m.variant,
+        m.currentPlayer,
+        m.groups,
+        m.isBreakShot,
+      );
+      const aimGuide =
+        showCue && m.phase !== 'shooting' && !pendingStrokeRef.current?.hasStruck
+          ? computeAimPrediction({
+              balls,
+              angle: visualAngleRef.current,
+              spin: spinRef.current,
+              legalTargetIds: m.mode === 'practice' ? [] : legalTargets,
+              guideLength: aimGuideLevelRef.current === 'short' ? 145 : 540,
+            })
+          : null;
+
+      const onEightNow =
+        m.variant === '8ball' &&
+        m.mode !== 'practice' &&
+        m.phase === 'aiming' &&
+        isPlayerOnEightBall(balls, m.groups[m.currentPlayer - 1]);
+
+      const breakMoveHint =
+        m.isBreakShot &&
+        !bihActive &&
+        m.phase === 'aiming' &&
+        !pendingStrokeRef.current &&
+        (m.mode !== 'ai' || m.currentPlayer === 1);
+
+      const cueBallNow = balls.find((b) => b.id === 0);
+      const humanAimTurn =
+        m.phase === 'aiming' && !bihActive && (m.mode !== 'ai' || m.currentPlayer === 1);
+
+      let walkPreviewAngle: number | null = null;
+      if (cueBallNow && !cueBallNow.pocketed && !cueBallNow.dropping) {
+        const railDistM = s3d.getDistanceToTableRail();
+        const atTable = railDistM <= MAX_TABLE_STAND_DIST_M;
+        const cueDistM = s3d.getDistanceToCue(cueBallNow);
+        const isBridge = cueDistM > 1.72;
+
+        if (mode === 'walk' && humanAimTurn && atTable) {
+          const approach = s3d.getApproachAngleToCue(cueBallNow);
+          const halfArc = getStanceHalfArcRad(cueDistM);
+          const lookDiff = normalizeAngle(s3d.getWalkLookAngle() - approach);
+          walkPreviewAngle =
+            Math.abs(lookDiff) <= halfArc + 0.18
+              ? normalizeAngle(approach + Math.max(-halfArc, Math.min(halfArc, lookDiff)))
+              : approach;
+        }
+        // Sync reach / stance HUD pills cleanly at ~12Hz without React render churn
+        if (now - lastHudSyncRef.current > 85) {
+          lastHudSyncRef.current = now;
+          if (mode === 'walk') {
+            setWalkReachInfo((prev) =>
+              prev.atTable === atTable &&
+              prev.isBridge === isBridge &&
+              Math.abs(prev.railDistM - railDistM) < 0.08
+                ? prev
+                : { atTable, isBridge, railDistM },
+            );
+          } else if (mode === 'aim') {
+            const degOffset = Math.round(
+              (normalizeAngle(aimAngleRef.current - stanceCenterAngleRef.current) * 180) / Math.PI,
+            );
+            const maxDeg = Math.round((stanceHalfArcRef.current * 180) / Math.PI);
+            const atLimit = atStanceLimitRef.current;
+            const bridgeNow = stanceIsBridgeRef.current;
+            setAimStanceUi((prev) =>
+              prev.degOffset === degOffset &&
+              prev.maxDeg === maxDeg &&
+              prev.isBridge === bridgeNow &&
+              prev.atLimit === atLimit
+                ? prev
+                : { degOffset, maxDeg, isBridge: bridgeNow, atLimit },
+            );
+          }
+        }
+      }
+
+      s3d.renderFrame({
+        balls,
+        cue: {
+          visible: showCue,
+          angle: visualAngleRef.current,
+          pullPower: pullPowerRef.current,
+          strokeOffsetPx: cueStrokeOffsetPx,
+          opacity: cueOpacity,
+          aimGuide,
+          aimGuideLevel: m.phase === 'aiThinking' ? 'short' : aimGuideLevelRef.current,
+          stanceCenterAngle: stanceCenterAngleRef.current,
+          stanceHalfArcRad: stanceHalfArcRef.current,
+          showStanceArc:
+            mode === 'aim' &&
+            humanAimTurn &&
+            pendingStrokeRef.current === null,
+          atStanceLimit: atStanceLimitRef.current,
+          walkPreviewAngle,
+        },
+        overlay: {
+          bihActive,
+          bihBehindHeadString: bihBehindLine,
+          bihPreviewX: bihPreviewRef.current.x,
+          bihPreviewY: bihPreviewRef.current.y,
+          bihValid,
+          breakMoveHint,
+          highlightTargetId: m.variant === '9ball' ? getLowestRemainingBallId(balls) : null,
+          calledPocketId: m.calledPocketId,
+          showPocketCallPrompt: onEightNow && m.calledPocketId === null,
+        },
+        isShooting: m.phase === 'shooting',
+        dt: rawDt,
+        timeSec: now / 1000,
+      });
+
+      rafId = requestAnimationFrame(frame);
+    };
+
+    rafId = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+      s3d.dispose();
+      scene3dRef.current = null;
+    };
+  }, [ballsRef, beginCueStroke, onMatchUpdate, onResetSpin, onSyncBallsUi, setPowerUi, themeId]);
+
+  const isHumanTurn =
+    match.phase === 'aiming' &&
+    !pendingStrokeRef.current &&
+    (match.mode !== 'ai' || match.currentPlayer === 1);
+
+  const getSlateHit = (clientX: number, clientY: number): Vec2 | null => {
+    const canvas = canvasRef.current;
+    const s3d = scene3dRef.current;
+    if (!canvas || !s3d) return null;
+    return s3d.screenToSlate(clientX, clientY, canvas.getBoundingClientRect());
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const s3d = scene3dRef.current;
+    if (!s3d) return;
+    hoverClientPosRef.current = { x: e.clientX, y: e.clientY };
+
+    // 1. WALK LOOK (works both normally AND when Left-Dragging or Right-Dragging during Ball-in-Hand!)
+    if (isWalkLookingRef.current && lastClientPosRef.current) {
+      const dx = e.clientX - lastClientPosRef.current.x;
+      const dy = e.clientY - lastClientPosRef.current.y;
+
+      // During Ball-in-Hand / Move Cue Ball, wait until pointer drags >= 6px before locking out click-to-place
+      if (bihPointerDownPosRef.current && !bihLookDraggedRef.current) {
+        const totalMove = Math.hypot(
+          e.clientX - bihPointerDownPosRef.current.x,
+          e.clientY - bihPointerDownPosRef.current.y,
+        );
+        if (bihDownButtonRef.current === 2 || totalMove >= 6) {
+          bihLookDraggedRef.current = true;
+        } else {
+          return;
+        }
+      }
+
+      s3d.camRig.walkYaw -= dx * 0.0048;
+      s3d.camRig.walkPitch = Math.max(
+        -1.18,
+        Math.min(0.42, s3d.camRig.walkPitch - dy * 0.0038),
+      );
+      lastClientPosRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
+    // 2. Live Cue Ball hover/drag placement (Break kitchen drag or Ball-in-Hand)
+    if (isHumanTurn && (isDraggingCueRef.current || placingBreakCue || match.ballInHand)) {
+      const pt = getSlateHit(e.clientX, e.clientY);
+      if (pt) {
+        const behindLine = isDraggingCueRef.current || placingBreakCue ? true : match.behindHeadString;
+        const maxX = behindLine ? HEAD_STRING_X - BALL_R * 0.2 : 1000 - BALL_R - 2;
+        const cx = Math.max(BALL_R + 2, Math.min(maxX, pt.x));
+        const cy = Math.max(BALL_R + 2, Math.min(PLAY_H - BALL_R - 2, pt.y));
+        bihPreviewRef.current = { x: cx, y: cy };
+        const cue = ballsRef.current.find((b) => b.id === 0);
+        if (cue && isValidCueBallPlacement(ballsRef.current, cx, cy, behindLine)) {
+          cue.x = cx;
+          cue.y = cy;
+        }
+      }
+      return;
+    }
+
+    // 3. Right-Click vertical/pull-back Power Draw (locks aim angle 100%!)
+    if (isPullingRef.current && isHumanTurn) {
+      const pulledPx = e.clientY - pullStartYRef.current;
+      const power = Math.max(0, Math.min(1, pulledPx / 195));
+      pullPowerRef.current = power;
+      setPowerUi(power);
+      return;
+    }
+
+    // 4. AIM MODE: Left-Drag fine-pivots cue within planted stance cone!
+    if (isAimDraggingRef.current && isHumanTurn && lastClientPosRef.current) {
+      const dx = e.clientX - lastClientPosRef.current.x;
+      const dy = e.clientY - lastClientPosRef.current.y;
+      const distPx = Math.hypot(dx, dy);
+      if (distPx > 2) aimDragMovedRef.current = true;
+
+      const fine = keysHeldRef.current.has('ShiftLeft') || keysHeldRef.current.has('ShiftRight');
+
+      if (cameraMode === 'aim') {
+        const speedScale = fine ? 0.12 : distPx < 3 ? 0.28 : distPx < 8 ? 0.55 : 0.85;
+        applyStanceClampedAim(aimAngleRef.current + dx * 0.0036 * speedScale);
+        s3d.camRig.aimHeight = Math.max(
+          0.04,
+          Math.min(1, s3d.camRig.aimHeight + dy * 0.0018),
+        );
+      }
+      lastClientPosRef.current = { x: e.clientX, y: e.clientY };
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const s3d = scene3dRef.current;
+    const canvas = canvasRef.current;
+    if (!s3d || !canvas) return;
+    const rect = canvas.getBoundingClientRect();
+
+    // Right-Click during Ball-in-Hand / Move Cue Ball -> look 360° freely around the table!
+    if (e.button === 2) {
+      if (isHumanTurn && (match.ballInHand || placingBreakCue)) {
+        if (cameraMode !== 'walk') onCameraModeChange('walk');
+        e.currentTarget.setPointerCapture(e.pointerId);
+        isWalkLookingRef.current = true;
+        bihDownButtonRef.current = 2;
+        bihLookDraggedRef.current = true;
+        bihPointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+        lastClientPosRef.current = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      if (!isHumanTurn) return;
+      if (cameraMode === 'walk') {
+        onCameraModeChange('aim');
+        return;
+      }
+      e.currentTarget.setPointerCapture(e.pointerId);
+      isAimDraggingRef.current = false;
+      isPullingRef.current = true;
+      pullStartYRef.current = e.clientY;
+      pullPowerRef.current = 0;
+      setPowerUi(0);
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    // 1. Placing cue ball (Ball-in-Hand or Move Cue Ball):
+    //    - Quick Click places the ball on the felt
+    //    - Click & Drag rotates your 3D view left/right 360° so you can see the whole table!
+    if (isHumanTurn && (match.ballInHand || placingBreakCue)) {
+      if (cameraMode !== 'walk') onCameraModeChange('walk');
+      e.currentTarget.setPointerCapture(e.pointerId);
+      isWalkLookingRef.current = true;
+      bihDownButtonRef.current = 0;
+      bihLookDraggedRef.current = false;
+      bihPointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+      lastClientPosRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
+
+    // 2. Direct 3D Click on Cue Ball during Break Shot -> grab & drag in kitchen!
+    if (isHumanTurn && match.isBreakShot && s3d.hitsCueBall(e.clientX, e.clientY, rect)) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      isDraggingCueRef.current = true;
+      const cue = ballsRef.current.find((b) => b.id === 0);
+      if (cue) bihPreviewRef.current = { x: cue.x, y: cue.y };
+      return;
+    }
+
+    // 3. Direct 3D Click on a Pocket when on the 8-Ball -> Call Pocket!
+    if (
+      isHumanTurn &&
+      match.variant === '8ball' &&
+      match.mode !== 'practice' &&
+      isPlayerOnEightBall(ballsRef.current, match.groups[match.currentPlayer - 1])
+    ) {
+      const pt = getSlateHit(e.clientX, e.clientY);
+      if (pt) {
+        for (const p of POCKETS) {
+          if (Math.hypot(pt.x - p.x, pt.y - p.y) < p.visualRadius + 18) {
+            onMatchUpdate((prev) => ({
+              ...prev,
+              calledPocketId: p.id,
+              statusBanner: `Called ${p.label} pocket for the 8-Ball`,
+              statusTone: 'good',
+            }));
+            return;
+          }
+        }
+      }
+    }
+
+    // 4. Camera Look (WALK) or Smooth Cue Aim (AIM / TOP)
+    e.currentTarget.setPointerCapture(e.pointerId);
+    lastClientPosRef.current = { x: e.clientX, y: e.clientY };
+
+    if (cameraMode === 'walk') {
+      isWalkLookingRef.current = true;
+    } else if (isHumanTurn) {
+      isAimDraggingRef.current = true;
+      aimDragMovedRef.current = false;
+      lastSlatePosRef.current = getSlateHit(e.clientX, e.clientY);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (isDraggingCueRef.current) {
+      isDraggingCueRef.current = false;
+      const cue = ballsRef.current.find((b) => b.id === 0);
+      const s3d = scene3dRef.current;
+      if (cue && s3d && cameraMode === 'aim') {
+        const newAngle = s3d.getApproachAngleToCue(cue);
+        stanceCenterAngleRef.current = newAngle;
+        aimAngleRef.current = newAngle;
+        atStanceLimitRef.current = false;
+      }
+      return;
+    }
+
+    if (isPullingRef.current) {
+      isPullingRef.current = false;
+      const power = pullPowerRef.current;
+      if (power >= 0.05 && matchRef.current.phase === 'aiming') {
+        beginCueStroke(aimAngleRef.current, power, spinRef.current);
+      } else {
+        pullPowerRef.current = 0;
+        setPowerUi(0);
+      }
+      return;
+    }
+
+    if (isWalkLookingRef.current) {
+      isWalkLookingRef.current = false;
+      lastClientPosRef.current = null;
+
+      // If this was a clean Left-Click (not a 360° look drag) during Ball-in-Hand / Move Cue Ball -> place cue ball!
+      const wasPlacementClick =
+        bihPointerDownPosRef.current !== null &&
+        bihDownButtonRef.current === 0 &&
+        !bihLookDraggedRef.current &&
+        isHumanTurn &&
+        (match.ballInHand || placingBreakCue);
+
+      bihPointerDownPosRef.current = null;
+      bihLookDraggedRef.current = false;
+      bihDownButtonRef.current = -1;
+
+      if (wasPlacementClick) {
+        const pt = getSlateHit(e.clientX, e.clientY);
+        const behindLine = placingBreakCue ? true : match.behindHeadString;
+        if (pt) {
+          const maxX = behindLine ? HEAD_STRING_X - BALL_R * 0.2 : 1000 - BALL_R - 2;
+          const cx = Math.max(BALL_R + 2, Math.min(maxX, pt.x));
+          const cy = Math.max(BALL_R + 2, Math.min(PLAY_H - BALL_R - 2, pt.y));
+          if (isValidCueBallPlacement(ballsRef.current, cx, cy, behindLine)) {
+            const cue = ballsRef.current.find((b) => b.id === 0);
+            if (cue) {
+              cue.x = cx;
+              cue.y = cy;
+              cue.pocketed = false;
+              cue.dropping = false;
+            }
+            if (placingBreakCue) {
+              setPlacingBreakCue(false);
+            } else {
+              onMatchUpdate((prev) => ({
+                ...prev,
+                ballInHand: false,
+                behindHeadString: false,
+                statusBanner: `${prev.playerNames[prev.currentPlayer - 1]} · Walk behind your shot (WASD) & press F to take stance`,
+                statusTone: 'neutral',
+              }));
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    if (isAimDraggingRef.current) {
+      isAimDraggingRef.current = false;
+      // Single click on any ball in Top View points straight at it!
+      if (!aimDragMovedRef.current && cameraMode === 'top') {
+        const pt = getSlateHit(e.clientX, e.clientY);
+        const cue = ballsRef.current.find((b) => b.id === 0);
+        if (pt && cue && !cue.pocketed && Math.hypot(pt.x - cue.x, pt.y - cue.y) > BALL_R) {
+          aimAngleRef.current = Math.atan2(pt.y - cue.y, pt.x - cue.x);
+        }
+      }
+      lastClientPosRef.current = null;
+      lastSlatePosRef.current = null;
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (!isHumanTurn || match.ballInHand || placingBreakCue || isPullingRef.current) return;
+    if (cameraMode === 'walk') return;
+    const fine = keysHeldRef.current.has('ShiftLeft') || keysHeldRef.current.has('ShiftRight');
+    const step = (fine ? 0.0007 : 0.0024) * (e.deltaY > 0 ? 1 : -1);
+    applyStanceClampedAim(aimAngleRef.current + step);
+  };
+
+  // Vertical SHOOT Power Bar handlers
+  const updatePowerBar = (clientY: number) => {
+    const el = powerBarRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    pullPowerRef.current = ratio;
+    setPowerUi(ratio);
+  };
+
+  const handlePowerBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isHumanTurn || match.ballInHand || placingBreakCue) return;
+    if (cameraMode === 'walk') {
+      const s3d = scene3dRef.current;
+      if (s3d && s3d.getDistanceToTableRail() > MAX_TABLE_STAND_DIST_M) {
+        showReachNotice('Walk up to the table rail (WASD) & press F to take your stance first');
+        return;
+      }
+      onCameraModeChange('aim');
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    powerBarDraggingRef.current = true;
+    updatePowerBar(e.clientY);
+  };
+
+  const handlePowerBarMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!powerBarDraggingRef.current) return;
+    updatePowerBar(e.clientY);
+  };
+
+  const handlePowerBarUp = () => {
+    if (!powerBarDraggingRef.current) return;
+    powerBarDraggingRef.current = false;
+    const power = pullPowerRef.current;
+    if (power >= 0.05 && matchRef.current.phase === 'aiming') {
+      beginCueStroke(aimAngleRef.current, power, spinRef.current);
+    } else {
+      pullPowerRef.current = 0;
+      setPowerUi(0);
+    }
+  };
+
+  return (
+    <div className="stage-3d-wrap">
+      <div ref={containerRef} className="canvas-3d-box">
+        <canvas
+          ref={canvasRef}
+          className={`pool-canvas-3d ${match.ballInHand || placingBreakCue ? 'is-bih' : ''}`}
+          onPointerMove={handlePointerMove}
+          onPointerDown={handlePointerDown}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onWheel={handleWheel}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+
+        {/* Bottom Floating Stance Reach & Limit HUD (never blocks any pocket!) */}
+        <div className="camera-dock-floating">
+          {reachToast ? (
+            <div className="stance-hud-pill is-warn" role="status">
+              <AlertCircle size={14} />
+              <span>{reachToast}</span>
+            </div>
+          ) : isHumanTurn && (match.ballInHand || placingBreakCue) ? (
+            <div className="stance-hud-pill is-aim">
+              <Move size={14} />
+              <span>
+                Place Cue Ball · <kbd>Drag</kbd> Look 360° · <kbd>WASD</kbd> Walk · <strong>Click Felt</strong> to Drop ·{' '}
+                <kbd>V</kbd> 2D
+              </span>
+            </div>
+          ) : isHumanTurn && !match.ballInHand && !placingBreakCue && cameraMode === 'walk' ? (
+            walkReachInfo.atTable ? (
+              <button
+                type="button"
+                className="stance-hud-pill is-ready"
+                onClick={() => onCameraModeChange('aim')}
+                title="Plant your feet at this rail and drop into your shooting stance [F]"
+              >
+                <Crosshair size={14} />
+                <span>
+                  {walkReachInfo.isBridge
+                    ? 'Bridge Reach Ready · Press F or Right-Click to Aim'
+                    : 'Rail Stance Ready · Press F or Right-Click to Aim'}
+                </span>
+              </button>
+            ) : (
+              <div className="stance-hud-pill is-far">
+                <Footprints size={14} />
+                <span>
+                  Walk up to the table rail (<kbd>WASD</kbd>) · {walkReachInfo.railDistM.toFixed(1)}m from rail
+                </span>
+              </div>
+            )
+          ) : isHumanTurn && !match.ballInHand && !placingBreakCue && cameraMode === 'aim' ? (
+            <div className={`stance-hud-pill ${aimStanceUi.atLimit ? 'is-warn' : 'is-aim'}`}>
+              <Crosshair size={14} />
+              {aimStanceUi.atLimit ? (
+                <span>
+                  Stance limit (±{aimStanceUi.maxDeg}°) · Press <kbd>F</kbd> to stand up &amp; walk around
+                </span>
+              ) : (
+                <span>
+                  {aimStanceUi.isBridge ? 'Bridge Reach' : 'Rail Stance'} · Pivot{' '}
+                  <strong className="mono">
+                    {aimStanceUi.degOffset > 0 ? `+${aimStanceUi.degOffset}°` : `${aimStanceUi.degOffset}°`}
+                  </strong>{' '}
+                  / ±{aimStanceUi.maxDeg}° · <kbd>F</kbd> Reposition
+                </span>
+              )}
+            </div>
+          ) : null}
+
+          {isHumanTurn && match.isBreakShot && !match.ballInHand && (
+            <button
+              type="button"
+              className={`move-cue-pill ${placingBreakCue ? 'is-active' : ''}`}
+              onClick={() => {
+                setPlacingBreakCue((prev) => {
+                  const next = !prev;
+                  if (next && cameraMode !== 'walk') onCameraModeChange('walk');
+                  return next;
+                });
+              }}
+              title="Reposition cue ball anywhere behind the break line"
+            >
+              <Move size={14} />
+              <span>{placingBreakCue ? 'Cancel Move' : 'Move Cue Ball'}</span>
+            </button>
+          )}
+        </div>
+        {/* Floating Frosted-Glass Vertical SHOOT Power Bar inside Right Edge of 3D Stage */}
+        <div className="power-rail-col power-rail-3d-float">
+          <span className="power-rail-label">SHOOT</span>
+          <div
+            ref={powerBarRef}
+            className={`power-rail-track ${!powerBarInteractive ? 'is-disabled' : ''}`}
+            onPointerDown={handlePowerBarDown}
+            onPointerMove={handlePowerBarMove}
+            onPointerUp={handlePowerBarUp}
+            onPointerCancel={handlePowerBarUp}
+            title="Drag down & release to shoot (your aim stays locked!)"
+          >
+            <div ref={powerFillElRef} className="power-rail-fill" style={{ height: '0%' }} />
+            <div ref={powerKnobElRef} className="power-rail-knob" style={{ top: '0%' }} />
+          </div>
+          <span ref={powerLabelElRef} className="power-rail-val mono">
+            0%
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};

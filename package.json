@@ -1,0 +1,12 @@
+{
+  "name": "juegos-arcade-hub",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "install:all": "npm --prefix pool install && npm --prefix vs-racing install && npm --prefix word-search install",
+    "start": "node server.mjs",
+    "build:all": "npm --prefix pool run build && npm --prefix vs-racing run build && npm --prefix word-search run build",
+    "test:all": "npm --prefix pool test && npm --prefix vs-racing test && npm --prefix word-search test"
+  }
+}

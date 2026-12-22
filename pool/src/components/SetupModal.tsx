@@ -1,0 +1,220 @@
+import React, { useState } from 'react';
+import { Bot, Compass, Palette, Play, Sparkles, Users, X } from 'lucide-react';
+import { TABLE_THEMES } from '../game/table';
+import {
+  AiDifficulty,
+  AimGuideLevel,
+  PlayMode,
+  PoolVariant,
+  TableThemeId,
+} from '../game/types';
+
+interface SetupModalProps {
+  open: boolean;
+  variant: PoolVariant;
+  mode: PlayMode;
+  aiDifficulty: AiDifficulty;
+  themeId: TableThemeId;
+  aimGuideLevel: AimGuideLevel;
+  onClose: () => void;
+  onApplyAndRack: (opts: {
+    variant: PoolVariant;
+    mode: PlayMode;
+    aiDifficulty: AiDifficulty;
+    themeId: TableThemeId;
+    aimGuideLevel: AimGuideLevel;
+  }) => void;
+  onInstantThemeChange: (id: TableThemeId) => void;
+  onInstantAimChange: (level: AimGuideLevel) => void;
+}
+
+export const SetupModal: React.FC<SetupModalProps> = ({
+  open,
+  variant: initialVariant,
+  mode: initialMode,
+  aiDifficulty: initialDiff,
+  themeId: initialTheme,
+  aimGuideLevel: initialAim,
+  onClose,
+  onApplyAndRack,
+  onInstantThemeChange,
+  onInstantAimChange,
+}) => {
+  const [variant, setVariant] = useState<PoolVariant>(initialVariant);
+  const [mode, setMode] = useState<PlayMode>(initialMode);
+  const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(initialDiff);
+  const [themeId, setThemeId] = useState<TableThemeId>(initialTheme);
+  const [aimGuideLevel, setAimGuideLevel] = useState<AimGuideLevel>(initialAim);
+
+  if (!open) return null;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="setup-title">
+      <div className="modal-card setup-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div>
+            <p className="modal-kicker">Match Studio</p>
+            <h2 id="setup-title">Table &amp; Match Setup</h2>
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="setup-stack">
+          {/* Game Variant */}
+          <div className="setup-group">
+            <label className="group-label">Billiards Ruleset</label>
+            <div className="two-col-grid">
+              <button
+                type="button"
+                className={`choice-card ${variant === '8ball' ? 'is-active' : ''}`}
+                onClick={() => setVariant('8ball')}
+              >
+                <span className="choice-ball eight-icon">8</span>
+                <div>
+                  <strong>8-Ball Classic</strong>
+                  <span>Solids vs Stripes · Clear suit &amp; sink the 8</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                className={`choice-card ${variant === '9ball' ? 'is-active' : ''}`}
+                onClick={() => setVariant('9ball')}
+              >
+                <span className="choice-ball nine-icon">9</span>
+                <div>
+                  <strong>9-Ball Rotation</strong>
+                  <span>Hit lowest ball first · Combo 9-ball wins</span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* Opponent Mode */}
+          <div className="setup-group">
+            <label className="group-label">Play Mode</label>
+            <div className="three-col-grid">
+              <button
+                type="button"
+                className={`seg-card ${mode === 'ai' ? 'is-active' : ''}`}
+                onClick={() => setMode('ai')}
+              >
+                <Bot size={16} />
+                <strong>vs. AI</strong>
+              </button>
+              <button
+                type="button"
+                className={`seg-card ${mode === 'pvp' ? 'is-active' : ''}`}
+                onClick={() => setMode('pvp')}
+              >
+                <Users size={16} />
+                <strong>2P Local</strong>
+              </button>
+              <button
+                type="button"
+                className={`seg-card ${mode === 'practice' ? 'is-active' : ''}`}
+                onClick={() => setMode('practice')}
+              >
+                <Sparkles size={16} />
+                <strong>Practice</strong>
+              </button>
+            </div>
+          </div>
+
+          {mode === 'ai' && (
+            <div className="setup-group">
+              <label className="group-label">AI Skill Tier</label>
+              <div className="three-col-grid">
+                {(['club', 'hustler', 'pro'] as AiDifficulty[]).map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    className={`seg-card ${aiDifficulty === tier ? 'is-active' : ''}`}
+                    onClick={() => setAiDifficulty(tier)}
+                  >
+                    <strong>{tier.charAt(0).toUpperCase() + tier.slice(1)}</strong>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Table Felt & Wood Theme */}
+          <div className="setup-group">
+            <label className="group-label">
+              <Palette size={13} /> Luxury Table Finish
+            </label>
+            <div className="two-col-grid">
+              {TABLE_THEMES.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`theme-card ${themeId === t.id ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setThemeId(t.id);
+                    onInstantThemeChange(t.id);
+                  }}
+                >
+                  <span
+                    className="theme-swatch"
+                    style={{
+                      background: `radial-gradient(circle at 35% 35%, ${t.feltCenter}, ${t.feltEdge})`,
+                      borderColor: t.railWoodLight,
+                    }}
+                  />
+                  <div>
+                    <strong>{t.name}</strong>
+                    <span>{t.subtitle}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Aiming Assist */}
+          <div className="setup-group">
+            <label className="group-label">
+              <Compass size={13} /> Aiming Trajectory Guide
+            </label>
+            <div className="three-col-grid">
+              {([
+                ['full', 'Pro Full'],
+                ['short', 'Club Short'],
+                ['none', 'Realism Off'],
+              ] as [AimGuideLevel, string][]).map(([lvl, label]) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  className={`seg-card ${aimGuideLevel === lvl ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setAimGuideLevel(lvl);
+                    onInstantAimChange(lvl);
+                  }}
+                >
+                  <strong>{label}</strong>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" onClick={onClose}>
+              Keep Current Rack
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() =>
+                onApplyAndRack({ variant, mode, aiDifficulty, themeId, aimGuideLevel })
+              }
+            >
+              <Play size={16} fill="currentColor" />
+              <span>Start Fresh Rack</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

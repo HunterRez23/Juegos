@@ -1,0 +1,343 @@
+import { describe, expect, it } from 'vitest';
+import { computeAiShot } from './ai';
+import { computeAimPrediction } from './aiming';
+import {
+  areBallsMoving,
+  createEmptyShotTelemetry,
+  createRack,
+  stepPoolPhysics,
+  strikeCueBall,
+} from './physics';
+import { evaluateTurnOutcome, getLegalTargetIds } from './rules';
+import { BALL_R, PLAY_H, PLAY_W, POCKETS } from './table';
+
+function simulateUntilRest(balls: ReturnType<typeof createRack>, maxFrames = 720) {
+  const telemetry = createEmptyShotTelemetry();
+  for (let i = 0; i < maxFrames; i += 1) {
+    stepPoolPhysics(balls, 1 / 60, telemetry);
+    if (!areBallsMoving(balls)) break;
+  }
+  return telemetry;
+}
+
+describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
+  it('builds official 8-Ball (16 balls) and 9-Ball (10 balls) racks with zero overlaps', () => {
+    const rack8 = createRack('8ball');
+    expect(rack8.length).toBe(16);
+    expect(rack8.find((b) => b.id === 8)).toBeDefined();
+
+    const rack9 = createRack('9ball');
+    expect(rack9.length).toBe(10);
+    expect(rack9.find((b) => b.id === 9)).toBeDefined();
+
+    for (const rack of [rack8, rack9]) {
+      for (let i = 0; i < rack.length; i += 1) {
+        for (let j = i + 1; j < rack.length; j += 1) {
+          const d = Math.hypot(rack[i].x - rack[j].x, rack[i].y - rack[j].y);
+          expect(d).toBeGreaterThanOrEqual(BALL_R * 2);
+        }
+      }
+    }
+  });
+
+  it('resolves a full-power 15-ball break with explosive scatter across the table and zero tunneling', () => {
+    const balls = createRack('8ball');
+    const startPos = new Map(balls.map((b) => [b.id, { x: b.x, y: b.y }]));
+    strikeCueBall(balls, 0, 1.0, { x: 0, y: 0.15 });
+    const telemetry = simulateUntilRest(balls, 1200);
+
+    expect(telemetry.firstContactBallId).toBe(1);
+    expect(telemetry.anyRailHit).toBe(true);
+    expect(areBallsMoving(balls)).toBe(false);
+
+    // At least 11 of 15 object balls should scatter meaningfully (> 3 ball diameters or pocketed)!
+    let scatteredCount = 0;
+    for (const b of balls) {
+      expect(Number.isFinite(b.x)).toBe(true);
+      expect(Number.isFinite(b.y)).toBe(true);
+      if (b.id !== 0) {
+        const s = startPos.get(b.id)!;
+        const moved = Math.hypot(b.x - s.x, b.y - s.y);
+        if (b.pocketed || moved > BALL_R * 3.0) {
+          scatteredCount += 1;
+        }
+      }
+      if (!b.pocketed) {
+        expect(b.x).toBeGreaterThanOrEqual(-30);
+        expect(b.x).toBeLessThanOrEqual(PLAY_W + 30);
+        expect(b.y).toBeGreaterThanOrEqual(-30);
+        expect(b.y).toBeLessThanOrEqual(PLAY_H + 30);
+      }
+    }
+    expect(scatteredCount).toBeGreaterThanOrEqual(11);
+  });
+
+  it('produces authentic Backspin (Draw), Topspin (Follow), and Side English off rails', () => {
+    // 1. Draw shot: straight hit with strong backspin pulls cue ball BACKWARDS after contact!
+    const drawBalls = createRack('9ball').slice(0, 2);
+    drawBalls[0].x = 260;
+    drawBalls[0].y = 250;
+    drawBalls[1].x = 420;
+    drawBalls[1].y = 250;
+    strikeCueBall(drawBalls, 0, 0.55, { x: 0, y: -1.0 });
+    simulateUntilRest(drawBalls, 500);
+    expect(drawBalls[0].x).toBeLessThan(350);
+
+    // 2. Follow shot: straight hit with strong topspin drives cue ball FORWARD past contact point!
+    // Check after 90 frames (1.5s) before the object ball rebounds all the way back from the far right rail
+    const followBalls = createRack('9ball').slice(0, 2);
+    followBalls[0].x = 260;
+    followBalls[0].y = 250;
+    followBalls[1].x = 420;
+    followBalls[1].y = 250;
+    strikeCueBall(followBalls, 0, 0.55, { x: 0, y: 1.0 });
+    const followTel = createEmptyShotTelemetry();
+    for (let i = 0; i < 90; i += 1) {
+      stepPoolPhysics(followBalls, 1 / 60, followTel);
+    }
+    expect(followBalls[0].x).toBeGreaterThan(455);
+
+    // 3. Right English off solid top rail (x = 300, away from side pocket) rebounds RIGHT (+x)
+    const engBalls = createRack('9ball').slice(0, 1);
+    engBalls[0].x = 300;
+    engBalls[0].y = 140;
+    strikeCueBall(engBalls, -Math.PI / 2, 0.58, { x: 1.0, y: 0 });
+    simulateUntilRest(engBalls, 450);
+    expect(engBalls[0].x).toBeGreaterThan(340);
+  });
+
+  it('drops straight shots cleanly into corner and side pockets', () => {
+    for (const pocket of [POCKETS[0], POCKETS[1], POCKETS[5]]) {
+      const balls = createRack('9ball').slice(0, 1);
+      balls[0].x = PLAY_W / 2 + (pocket.isCorner ? (pocket.x < 500 ? -240 : 240) : 0);
+      balls[0].y = PLAY_H / 2;
+      const angle = Math.atan2(pocket.y - balls[0].y, pocket.x - balls[0].x);
+      strikeCueBall(balls, angle, 0.55, { x: 0, y: 0 });
+      const tel = simulateUntilRest(balls, 400);
+      expect(tel.cueBallScratched, `Failed drop into pocket ${pocket.label}`).toBe(true);
+      expect(balls[0].pocketed).toBe(true);
+    }
+  });
+
+  it('enforces 8-Ball group assignment, scratch fouls, early 8-ball loss, and legal 8-ball win', () => {
+    const balls = createRack('8ball');
+
+    // Open table: P1 legally pockets #3 (solid) -> assigned Solids & keeps turn
+    const openAssign = evaluateTurnOutcome({
+      balls,
+      variant: '8ball',
+      currentPlayer: 1,
+      groups: [null, null],
+      isBreakShot: false,
+      calledPocketId: null,
+      legalTargetsAtShotStart: [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15],
+      wasOnEightBallAtStart: false,
+      telemetry: {
+        firstContactBallId: 3,
+        pocketedIds: [3],
+        pocketedDetails: [{ ballId: 3, pocketId: 2 }],
+        railHitAfterContact: true,
+        anyRailHit: true,
+        cueBallScratched: false,
+      },
+      playerNames: ['You', 'AI'],
+    });
+    expect(openAssign.assignedGroups).toEqual(['solids', 'stripes']);
+    expect(openAssign.keepTurn).toBe(true);
+    expect(openAssign.foul).toBe(false);
+
+    // Early 8-ball pocket -> immediate loss
+    const early8 = evaluateTurnOutcome({
+      balls,
+      variant: '8ball',
+      currentPlayer: 1,
+      groups: ['solids', 'stripes'],
+      isBreakShot: false,
+      calledPocketId: null,
+      legalTargetsAtShotStart: [1, 2, 4, 5, 6, 7],
+      wasOnEightBallAtStart: false,
+      telemetry: {
+        firstContactBallId: 1,
+        pocketedIds: [8],
+        pocketedDetails: [{ ballId: 8, pocketId: 5 }],
+        railHitAfterContact: true,
+        anyRailHit: true,
+        cueBallScratched: false,
+      },
+      playerNames: ['You', 'AI'],
+    });
+    expect(early8.winner).toBe(2);
+
+    // Legal 8-ball pocket in called pocket -> P1 wins!
+    const win8 = evaluateTurnOutcome({
+      balls,
+      variant: '8ball',
+      currentPlayer: 1,
+      groups: ['solids', 'stripes'],
+      isBreakShot: false,
+      calledPocketId: 2,
+      legalTargetsAtShotStart: [8],
+      wasOnEightBallAtStart: true,
+      telemetry: {
+        firstContactBallId: 8,
+        pocketedIds: [8],
+        pocketedDetails: [{ ballId: 8, pocketId: 2 }],
+        railHitAfterContact: false,
+        anyRailHit: false,
+        cueBallScratched: false,
+      },
+      playerNames: ['You', 'AI'],
+    });
+    expect(win8.winner).toBe(1);
+  });
+
+  it('enforces 9-Ball lowest-ball-first rule, combo 9-ball win, and foul 9-ball respot', () => {
+    const balls = createRack('9ball');
+    const legal = getLegalTargetIds(balls, '9ball', 1, [null, null], false);
+    expect(legal).toEqual([1]);
+
+    // Combo 1 -> 9 legally wins immediately
+    const comboWin = evaluateTurnOutcome({
+      balls,
+      variant: '9ball',
+      currentPlayer: 1,
+      groups: [null, null],
+      isBreakShot: false,
+      calledPocketId: null,
+      legalTargetsAtShotStart: [1],
+      wasOnEightBallAtStart: false,
+      telemetry: {
+        firstContactBallId: 1,
+        pocketedIds: [9],
+        pocketedDetails: [{ ballId: 9, pocketId: 2 }],
+        railHitAfterContact: false,
+        anyRailHit: false,
+        cueBallScratched: false,
+      },
+      playerNames: ['You', 'AI'],
+    });
+    expect(comboWin.winner).toBe(1);
+
+    // Scratch while pocketing 9-ball -> foul + Ball-in-Hand + respot #9!
+    const foulNine = evaluateTurnOutcome({
+      balls,
+      variant: '9ball',
+      currentPlayer: 1,
+      groups: [null, null],
+      isBreakShot: false,
+      calledPocketId: null,
+      legalTargetsAtShotStart: [1],
+      wasOnEightBallAtStart: false,
+      telemetry: {
+        firstContactBallId: 1,
+        pocketedIds: [9],
+        pocketedDetails: [{ ballId: 9, pocketId: 2 }],
+        railHitAfterContact: true,
+        anyRailHit: true,
+        cueBallScratched: true,
+      },
+      playerNames: ['You', 'AI'],
+    });
+    expect(foulNine.winner).toBeNull();
+    expect(foulNine.ballInHand).toBe(true);
+    expect(foulNine.respottedBalls).toEqual([9]);
+  });
+
+  it('AI raycaster and ghost-ball aiming accurately line up & pot a clean shot', () => {
+    const balls = createRack('9ball').slice(0, 2);
+    balls[0].x = 650;
+    balls[0].y = 300;
+    balls[1].x = 840;
+    balls[1].y = 140;
+
+    const shot = computeAiShot({
+      balls,
+      variant: '9ball',
+      legalTargetIds: [1],
+      difficulty: 'pro',
+      isBreakShot: false,
+      ballInHand: false,
+      behindHeadString: false,
+      deterministic: true,
+    });
+
+    const aim = computeAimPrediction({
+      balls,
+      angle: shot.angle,
+      spin: shot.spin,
+      legalTargetIds: [1],
+      guideLength: 450,
+    });
+    expect(aim.hitType).toBe('ball');
+    expect(aim.targetBallId).toBe(1);
+    expect(aim.aimedPocketId).toBe(2);
+
+    strikeCueBall(balls, shot.angle, shot.power, shot.spin);
+    const tel = simulateUntilRest(balls, 500);
+    expect(tel.pocketedIds).toContain(1);
+  });
+
+  it('glides smoothly past side pockets along a rail without phantom jaw bumps', () => {
+    const balls = createRack('9ball').slice(0, 1);
+    const startY = BALL_R + 0.5;
+    balls[0].x = 240;
+    balls[0].y = startY;
+    // Soft-medium pace rolls straight past x=500 side pocket without reaching far corner pocket
+    strikeCueBall(balls, 0, 0.25, { x: 0, y: 0 });
+    simulateUntilRest(balls, 500);
+
+    expect(balls[0].pocketed).toBe(false);
+    expect(balls[0].x).toBeGreaterThan(560);
+    expect(Math.abs(balls[0].y - startY)).toBeLessThan(1.5);
+  });
+
+  it('rebounds cleanly off cushions without boomerang backspin or angle corruption', () => {
+    // Straight bounce off right rail with natural roll should travel far back left, never boomerang
+    const straight = createRack('9ball').slice(0, 1);
+    straight[0].x = 760;
+    straight[0].y = 250;
+    straight[0].vx = 600;
+    straight[0].rollVx = 600;
+    simulateUntilRest(straight, 600);
+    expect(straight[0].x).toBeLessThan(650);
+    expect(Math.abs(straight[0].y - 250)).toBeLessThan(1.0);
+
+    // 45-degree bank off top cushion should mirror cleanly (+vx, +vy)
+    const bank = createRack('9ball').slice(0, 1);
+    bank[0].x = 220;
+    bank[0].y = 110;
+    strikeCueBall(bank, -Math.PI / 4, 0.55, { x: 0, y: 0 });
+    const tel = createEmptyShotTelemetry();
+    for (let i = 0; i < 40; i += 1) {
+      stepPoolPhysics(bank, 1 / 60, tel);
+    }
+    expect(tel.anyRailHit).toBe(true);
+    expect(bank[0].vx).toBeGreaterThan(150);
+    expect(bank[0].vy).toBeGreaterThan(150);
+    const reboundAngle = Math.atan2(bank[0].vy, bank[0].vx);
+    expect(Math.abs(reboundAngle - Math.PI / 4)).toBeLessThan(0.16);
+  });
+
+  it('strictly conserves or dissipates kinetic energy on zero-spin ball collisions', () => {
+    const balls = createRack('9ball').slice(0, 2);
+    balls[0].x = 300;
+    balls[0].y = 250;
+    balls[1].x = 420;
+    balls[1].y = 264; // ~30 deg cut shot
+    balls[0].vx = 520;
+    balls[0].rollVx = 520;
+
+    const eBefore = balls[0].vx * balls[0].vx + balls[0].vy * balls[0].vy;
+    const tel = createEmptyShotTelemetry();
+    for (let i = 0; i < 30; i += 1) {
+      stepPoolPhysics(balls, 1 / 60, tel);
+    }
+    expect(tel.firstContactBallId).toBe(1);
+    const eAfter =
+      balls[0].vx * balls[0].vx +
+      balls[0].vy * balls[0].vy +
+      balls[1].vx * balls[1].vx +
+      balls[1].vy * balls[1].vy;
+    expect(eAfter).toBeLessThanOrEqual(eBefore);
+  });
+});
