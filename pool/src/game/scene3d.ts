@@ -18,6 +18,7 @@ import {
 } from './ballTextures3d';
 import { BrawlEvent, BrawlSessionState } from './brawl';
 import { BrawlVisuals3D } from './brawlVisuals3d';
+import { resolveLoungeFloorPos } from './loungeBounds';
 import {
   BALL_R,
   CORNER_GAP,
@@ -336,9 +337,11 @@ export class PoolScene3D {
     forwardInput: number,
     strafeInput: number,
     crouchHeld: boolean,
+    runHeld: boolean,
     dt: number,
   ): void {
     const rig = this.camRig;
+    const isRunning = runHeld && !crouchHeld;
     const targetCrouch = crouchHeld ? 1 : 0;
     rig.walkCrouch += (targetCrouch - rig.walkCrouch) * Math.min(1, dt * 10);
 
@@ -346,39 +349,27 @@ export class PoolScene3D {
     if (moveMag > 0.01) {
       const fNorm = forwardInput / Math.max(1, moveMag);
       const sNorm = strafeInput / Math.max(1, moveMag);
-      const speed = crouchHeld ? 1.35 : 2.2;
+      const speed = crouchHeld ? 1.35 : isRunning ? 4.3 : 2.35;
 
       const fwdX = -Math.sin(rig.walkYaw);
       const fwdZ = -Math.cos(rig.walkYaw);
       const rightX = Math.cos(rig.walkYaw);
       const rightZ = -Math.sin(rig.walkYaw);
 
-      let nx = rig.walkPos.x + (fwdX * fNorm + rightX * sNorm) * speed * dt;
-      let nz = rig.walkPos.z + (fwdZ * fNorm + rightZ * sNorm) * speed * dt;
+      const resolved = resolveLoungeFloorPos(
+        rig.walkPos.x + (fwdX * fNorm + rightX * sNorm) * speed * dt,
+        rig.walkPos.z + (fwdZ * fNorm + rightZ * sNorm) * speed * dt,
+        0.24,
+      );
 
-      // Keep walking cleanly inside your spacious VIP billiard bay (bar & neighboring tables surround you!)
-      nx = Math.max(-3.15, Math.min(3.15, nx));
-      nz = Math.max(-2.6, Math.min(2.6, nz));
-
-      const tableHalfX = 1.62;
-      const tableHalfZ = 1.02;
-      if (Math.abs(nx) < tableHalfX && Math.abs(nz) < tableHalfZ) {
-        const penX = tableHalfX - Math.abs(nx);
-        const penZ = tableHalfZ - Math.abs(nz);
-        if (penX < penZ) {
-          nx = Math.sign(nx || 1) * tableHalfX;
-        } else {
-          nz = Math.sign(nz || 1) * tableHalfZ;
-        }
-      }
-
-      rig.walkPos.x = nx;
-      rig.walkPos.z = nz;
-      rig.walkBobPhase += dt * (crouchHeld ? 6.5 : 9.2);
+      rig.walkPos.x = resolved.x;
+      rig.walkPos.z = resolved.z;
+      rig.walkBobPhase += dt * (crouchHeld ? 6.5 : isRunning ? 13.8 : 9.4);
     }
 
     const baseEyeY = 1.62 - rig.walkCrouch * 0.42;
-    const bob = moveMag > 0.01 ? Math.sin(rig.walkBobPhase) * 0.015 : 0;
+    const bobAmp = crouchHeld ? 0.011 : isRunning ? 0.024 : 0.015;
+    const bob = moveMag > 0.01 ? Math.sin(rig.walkBobPhase) * bobAmp : 0;
     rig.walkPos.y = baseEyeY + bob;
   }
 

@@ -672,11 +672,12 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         const strafe =
           (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
           (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-        const crouch = keys.has('KeyC') || fineShift;
+        const crouch = keys.has('KeyC');
+        const runHeld = fineShift;
         if (fwd !== 0 || strafe !== 0 || keys.has('KeyQ') || keys.has('KeyE')) {
           s3d.cancelShotStandBlend();
         }
-        s3d.moveWalkPlayer(fwd, strafe, crouch, rawDt);
+        s3d.moveWalkPlayer(fwd, strafe, crouch, runHeld, rawDt);
 
         if (m.phase !== 'brawling') {
           if (keys.has('KeyQ')) s3d.camRig.walkYaw += 1.65 * rawDt;
@@ -1042,7 +1043,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         }
 
         const brawl = brawlRef.current;
-        const duckHeld = keys.has('KeyC') || fineShift;
+        const duckHeld = keys.has('KeyC');
         const stepRes = stepBrawlSimulation({
           brawl,
           rawDt,

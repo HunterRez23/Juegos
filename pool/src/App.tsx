@@ -594,8 +594,8 @@ export const App: React.FC = () => {
           <div className="controls-strip stage-controls-float">
             {cameraMode === 'walk' ? (
               <span>
-                <kbd>WASD</kbd> Walk · <kbd>Drag</kbd> Look · <kbd>C</kbd> Crouch · <kbd>F</kbd> Aim ·{' '}
-                <kbd>V</kbd> 2D{match.barVibe !== 'chill' ? ' · [T] Provoke' : ''}
+                <kbd>WASD</kbd> Walk · <kbd>Shift</kbd> Run · <kbd>C</kbd> Crouch · <kbd>Drag</kbd> Look ·{' '}
+                <kbd>F</kbd> Aim · <kbd>V</kbd> 2D{match.barVibe !== 'chill' ? ' · [T] Provoke' : ''}
               </span>
             ) : cameraMode === 'aim' ? (
               <span>

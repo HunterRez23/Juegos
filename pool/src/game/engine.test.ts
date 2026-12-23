@@ -427,9 +427,16 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
       }),
     ).toBe('endgame');
 
-    // 3. Fighters stay strictly outside the pool table perimeter (balls untouched!)
-    const clamped = resolveBrawlFloorPos(0.1, 0.1, 0.3);
-    expect(Math.abs(clamped.x) >= 1.77 || Math.abs(clamped.z) >= 1.17).toBe(true);
+    // 3. Full bar hall is open to explore around all 5 pool tables while keeping every table solid!
+    const clampedCenter = resolveBrawlFloorPos(0.1, 0.1, 0.3);
+    expect(Math.abs(clampedCenter.x) >= 1.73 || Math.abs(clampedCenter.z) >= 1.11).toBe(true);
+    const openAisle = resolveBrawlFloorPos(-5.45, 1.65, 0.24);
+    expect(openAisle.x).toBeCloseTo(-5.45, 2);
+    expect(openAisle.z).toBeCloseTo(1.65, 2);
+    const clampedBgTable = resolveBrawlFloorPos(-5.45, -0.35, 0.24);
+    expect(
+      Math.abs(clampedBgTable.x + 5.45) >= 1.65 || Math.abs(clampedBgTable.z + 0.35) >= 1.02,
+    ).toBe(true);
 
     // 4. Bar weapon grab, chalk blind projectile, parry counter, and full knockout flow
     const brawl = createBrawlSession({

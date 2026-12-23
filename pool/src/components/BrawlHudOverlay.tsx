@@ -148,9 +148,9 @@ export const BrawlHudOverlay: React.FC<BrawlHudOverlayProps> = ({ hud }) => {
       {/* Bottom Brawl Controls Strip */}
       <div className="brawl-controls-dock">
         <span>
-          <kbd>WASD</kbd> Move · <kbd>Drag</kbd>/<kbd>Q</kbd> Face · <kbd>L-Click</kbd> Punch/Use ·{' '}
-          <kbd>R-Click</kbd> Block/Parry · <kbd>C</kbd> Duck · <kbd>Space</kbd> Heavy/Throw ·{' '}
-          <kbd>E</kbd> Grab Weapon
+          <kbd>WASD</kbd> Move · <kbd>Shift</kbd> Run · <kbd>Drag</kbd>/<kbd>Q</kbd> Face ·{' '}
+          <kbd>L-Click</kbd> Punch/Use · <kbd>R-Click</kbd> Block/Parry · <kbd>C</kbd> Duck ·{' '}
+          <kbd>Space</kbd> Heavy/Throw · <kbd>E</kbd> Grab Weapon
         </span>
       </div>
     </div>

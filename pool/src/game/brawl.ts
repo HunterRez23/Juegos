@@ -1,3 +1,4 @@
+import { LOUNGE_HALF_D, LOUNGE_HALF_W, resolveLoungeFloorPos } from './loungeBounds';
 import { BarVibe, BrawlResultSummary, BrawlTriggerKind, BrawlWeaponKind } from './types';
 
 export type BrawlEnemyRole = 'opponent' | 'patron';
@@ -235,29 +236,15 @@ function normalizeAngle(a: number): number {
 }
 
 /**
- * Resolves room perimeter bounds & pool-table obstacle avoidance for brawlers
- * so fighters realistically circle around the 9ft pool table without ever touching the balls!
+ * Resolves full bar-hall room bounds & furniture avoidance for brawlers
+ * so fights can spill across the whole lounge around all 5 pool tables without touching the balls!
  */
 export function resolveBrawlFloorPos(
   x: number,
   z: number,
-  radius = 0.28,
+  radius = 0.3,
 ): { x: number; z: number } {
-  let nx = Math.max(-3.12, Math.min(3.12, x));
-  let nz = Math.max(-2.55, Math.min(2.55, z));
-
-  const tableHalfX = 1.48 + radius;
-  const tableHalfZ = 0.88 + radius;
-  if (Math.abs(nx) < tableHalfX && Math.abs(nz) < tableHalfZ) {
-    const penX = tableHalfX - Math.abs(nx);
-    const penZ = tableHalfZ - Math.abs(nz);
-    if (penX < penZ) {
-      nx = Math.sign(nx || 1) * tableHalfX;
-    } else {
-      nz = Math.sign(nz || 1) * tableHalfZ;
-    }
-  }
-  return { x: nx, z: nz };
+  return resolveLoungeFloorPos(x, z, radius);
 }
 
 /**
@@ -1193,8 +1180,14 @@ export function stepBrawlSimulation(params: {
       }
     }
 
-    // Wall or floor shatter
-    if (!hitDone && (p.life <= 0 || p.y <= 0.08 || Math.abs(p.x) > 3.6 || Math.abs(p.z) > 3.0)) {
+    // Wall or floor shatter across the full 16.4m x 13.6m bar hall
+    if (
+      !hitDone &&
+      (p.life <= 0 ||
+        p.y <= 0.08 ||
+        Math.abs(p.x) > LOUNGE_HALF_W + 0.15 ||
+        Math.abs(p.z) > LOUNGE_HALF_D + 0.15)
+    ) {
       if (p.kind === 'bottle') {
         events.push({ type: 'glassShatter', x: p.x, y: Math.max(0.15, p.y), z: p.z, color: 0xfbbf24, intensity: 0.65 });
       } else if (p.kind === 'chalk') {
