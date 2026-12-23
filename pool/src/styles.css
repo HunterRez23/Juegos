@@ -1361,13 +1361,30 @@ button {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
-  background: rgba(248, 250, 252, 0.72);
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+  background: rgba(248, 250, 252, 0.78);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.38);
   pointer-events: none;
   z-index: 14;
+  transition: width 0.12s ease, height 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.walk-fps-reticle.is-grab {
+  width: 16px;
+  height: 16px;
+  background: rgba(56, 189, 248, 0.25);
+  border: 2px solid #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.75);
+}
+
+.walk-fps-reticle.is-carrying {
+  width: 18px;
+  height: 18px;
+  background: rgba(52, 211, 153, 0.28);
+  border: 2px solid #34d399;
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.85);
 }
 
 /* =========================================================

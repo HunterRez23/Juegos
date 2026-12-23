@@ -210,6 +210,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   const [placingCueMode, setPlacingCueMode] = useState(false);
   const placingCueModeRef = useRef(false);
   const [hoveringMovableCue, setHoveringMovableCue] = useState(false);
+  const [isDraggingCueUi, setIsDraggingCueUi] = useState(false);
 
   // Post-shot camera transition guard so rising into Full-Table Walk isn't overwritten by faceCueBallInWalk
   const suppressAimToWalkFaceCueRef = useRef(false);
@@ -232,11 +233,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     const m = matchRef.current;
     if (setupOpenRef.current || m.phase === 'gameOver') return false;
     if (m.phase === 'brawling') return true;
-    return (
-      cameraModeRef.current === 'walk' &&
-      !placingCueModeRef.current &&
-      !isDraggingCueRef.current
-    );
+    return cameraModeRef.current === 'walk' && !placingCueModeRef.current;
   }, []);
 
   const requestFpsPointerLock = useCallback(() => {
@@ -377,9 +374,15 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       if (e.button === 2 && brawlBlockingRef.current) {
         brawlBlockingRef.current = false;
       }
-      if (e.button === 0 && isWalkLookingRef.current) {
-        isWalkLookingRef.current = false;
-        lastClientPosRef.current = null;
+      if (e.button === 0) {
+        if (isDraggingCueRef.current) {
+          isDraggingCueRef.current = false;
+          setIsDraggingCueUi(false);
+        }
+        if (isWalkLookingRef.current) {
+          isWalkLookingRef.current = false;
+          lastClientPosRef.current = null;
+        }
       }
     };
 
@@ -518,6 +521,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     aiTimerRef.current = 0;
     setPlacingCueMode(false);
     setHoveringMovableCue(false);
+    setIsDraggingCueUi(false);
     suppressAimToWalkFaceCueRef.current = false;
     brawlRef.current = null;
     brawlBlockingRef.current = false;
@@ -674,6 +678,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       isWalkLookingRef.current = false;
       isAimDraggingRef.current = false;
       isDraggingCueRef.current = false;
+      setIsDraggingCueUi(false);
       isPullingRef.current = false;
       brawlBlockingRef.current = false;
       brawlLeftDownPosRef.current = null;
@@ -1222,22 +1227,28 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       const bihActive = draggingCue && canMoveCueNow;
       const bihBehindLine = m.isBreakShot ? true : m.behindHeadString;
 
-      // Continuously re-project cue ball while holding/dragging it as you walk (WASD) or turn (Q/E)!
-      if (bihActive && !isWalkLookingRef.current && hoverClientPosRef.current && canvasRef.current) {
-        const pt = s3d.screenToSlate(
-          hoverClientPosRef.current.x,
-          hoverClientPosRef.current.y,
-          canvasRef.current.getBoundingClientRect(),
-        );
-        if (pt) {
-          const maxX = bihBehindLine ? HEAD_STRING_X - BALL_R * 0.2 : 1000 - BALL_R - 2;
-          const cx = Math.max(BALL_R + 2, Math.min(maxX, pt.x));
-          const cy = Math.max(BALL_R + 2, Math.min(PLAY_H - BALL_R - 2, pt.y));
-          bihPreviewRef.current = { x: cx, y: cy };
-          const cue = balls.find((b) => b.id === 0);
-          if (cue && isValidCueBallPlacement(balls, cx, cy, bihBehindLine)) {
-            cue.x = cx;
-            cue.y = cy;
+      // Continuously re-project cue ball while holding/dragging it (works BOTH mouse-locked via center reticle
+      // AND unlocked via cursor!) as you look 360° or walk/run (WASD + Shift) around the entire table!
+      if (bihActive && !isWalkLookingRef.current && canvasRef.current) {
+        const rect = canvasRef.current.getBoundingClientRect();
+        const projX = fpsPointerLockedRef.current
+          ? rect.left + rect.width * 0.5
+          : hoverClientPosRef.current?.x;
+        const projY = fpsPointerLockedRef.current
+          ? rect.top + rect.height * 0.5
+          : hoverClientPosRef.current?.y;
+        if (projX !== undefined && projY !== undefined) {
+          const pt = s3d.screenToSlate(projX, projY, rect);
+          if (pt) {
+            const maxX = bihBehindLine ? HEAD_STRING_X - BALL_R * 0.2 : 1000 - BALL_R - 2;
+            const cx = Math.max(BALL_R + 2, Math.min(maxX, pt.x));
+            const cy = Math.max(BALL_R + 2, Math.min(PLAY_H - BALL_R - 2, pt.y));
+            bihPreviewRef.current = { x: cx, y: cy };
+            const cue = balls.find((b) => b.id === 0);
+            if (cue && isValidCueBallPlacement(balls, cx, cy, bihBehindLine)) {
+              cue.x = cx;
+              cue.y = cy;
+            }
           }
         }
       }
@@ -1313,6 +1324,16 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
                 ? prev
                 : { atTable, isBridge, railDistM },
             );
+            // Highlight center FPS reticle in cyan when aimed at a movable cue ball (Break or Ball-in-Hand)!
+            if (fpsPointerLockedRef.current && canMoveCueNow && canvasRef.current) {
+              const r = canvasRef.current.getBoundingClientRect();
+              const overCue = s3d.hitsCueBall(
+                r.left + r.width * 0.5,
+                r.top + r.height * 0.5,
+                r,
+              );
+              setHoveringMovableCue((prev) => (prev === overCue ? prev : overCue));
+            }
           } else if (mode === 'aim') {
             const degOffset = Math.round(
               (normalizeAngle(aimAngleRef.current - stanceCenterAngleRef.current) * 180) / Math.PI,
@@ -1612,24 +1633,56 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       return;
     }
 
-    // 2. Direct 3D Click & Drag on Cue Ball (works identically on Break Shot AND Ball-in-Hand!)
-    //    Hold to move (even while walking with WASD!), release to let go cleanly!
-    if (canMoveCueBall && s3d.hitsCueBall(e.clientX, e.clientY, rect)) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      isDraggingCueRef.current = true;
-      const cue = ballsRef.current.find((b) => b.id === 0);
-      if (cue) bihPreviewRef.current = { x: cue.x, y: cue.y };
-      return;
+    const activeClientX = fpsPointerLockedRef.current ? rect.left + rect.width * 0.5 : e.clientX;
+    const activeClientY = fpsPointerLockedRef.current ? rect.top + rect.height * 0.5 : e.clientY;
+
+    // 2. Direct 3D Grab & Drag Cue Ball (works IDENTICALLY when mouse-locked via center reticle AND unlocked!)
+    //    Hold Left-Click to carry/slide cue ball while looking 360° or walking (WASD), release to drop cleanly!
+    if (canMoveCueBall) {
+      const hitCue = s3d.hitsCueBall(activeClientX, activeClientY, rect);
+      const feltPt = fpsPointerLockedRef.current ? getSlateHit(activeClientX, activeClientY) : null;
+      const aimedAtFelt = Boolean(
+        feltPt &&
+          feltPt.x >= -24 &&
+          feltPt.x <= 1024 &&
+          feltPt.y >= -24 &&
+          feltPt.y <= PLAY_H + 24,
+      );
+
+      if (hitCue || aimedAtFelt) {
+        if (!fpsPointerLockedRef.current) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+        isDraggingCueRef.current = true;
+        setIsDraggingCueUi(true);
+        const cue = ballsRef.current.find((b) => b.id === 0);
+        if (cue) {
+          if (hitCue || !feltPt) {
+            bihPreviewRef.current = { x: cue.x, y: cue.y };
+          } else {
+            const behindLine = match.isBreakShot ? true : match.behindHeadString;
+            const maxX = behindLine ? HEAD_STRING_X - BALL_R * 0.2 : 1000 - BALL_R - 2;
+            const cx = Math.max(BALL_R + 2, Math.min(maxX, feltPt.x));
+            const cy = Math.max(BALL_R + 2, Math.min(PLAY_H - BALL_R - 2, feltPt.y));
+            bihPreviewRef.current = { x: cx, y: cy };
+            if (isValidCueBallPlacement(ballsRef.current, cx, cy, behindLine)) {
+              cue.x = cx;
+              cue.y = cy;
+            }
+          }
+        }
+        return;
+      }
     }
 
-    // 3. Direct 3D Click on a Pocket when on the 8-Ball -> Call Pocket!
+    // 3. Direct 3D Click on a Pocket when on the 8-Ball -> Call Pocket! (Works both locked & unlocked!)
     if (
       isHumanTurn &&
       match.variant === '8ball' &&
       match.mode !== 'practice' &&
       isPlayerOnEightBall(ballsRef.current, match.groups[match.currentPlayer - 1])
     ) {
-      const pt = getSlateHit(e.clientX, e.clientY);
+      const pt = getSlateHit(activeClientX, activeClientY);
       if (pt) {
         for (const p of POCKETS) {
           if (Math.hypot(pt.x - p.x, pt.y - p.y) < p.visualRadius + 18) {
@@ -1699,6 +1752,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
 
     if (isDraggingCueRef.current) {
       isDraggingCueRef.current = false;
+      setIsDraggingCueUi(false);
       const cue = ballsRef.current.find((b) => b.id === 0);
       const s3d = scene3dRef.current;
       if (cue && s3d && cameraMode === 'aim') {
@@ -1861,9 +1915,14 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           onContextMenu={(e) => e.preventDefault()}
         />
 
-        {/* Subtle 5px FPS center reticle dot when mouse-locked in Walk 3D */}
+        {/* Subtle FPS center reticle dot when mouse-locked in Walk 3D (glows cyan on cue ball / emerald while carrying!) */}
         {fpsPointerLocked && match.phase !== 'brawling' && cameraMode === 'walk' && (
-          <div className="walk-fps-reticle" aria-hidden="true" />
+          <div
+            className={`walk-fps-reticle ${
+              isDraggingCueUi ? 'is-carrying' : canMoveCueBall && hoveringMovableCue ? 'is-grab' : ''
+            }`}
+            aria-hidden="true"
+          />
         )}
 
         {/* Active 3D Bar Brawl Arcade HUD Overlay */}
@@ -1904,7 +1963,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
                   <Crosshair size={14} />
                   <span>
                     {match.ballInHand
-                      ? 'Ball-in-Hand · Drag Cue Ball to Move, or Press F to Aim'
+                      ? fpsPointerLocked
+                        ? 'Ball-in-Hand · Hold Left-Click on Ball/Felt to Move & Release · F/R-Click Aim'
+                        : 'Ball-in-Hand · Hold & Drag Cue Ball to Move, or Press F to Aim'
                       : walkReachInfo.isBridge
                       ? 'Bridge Reach Ready · Press F or Right-Click to Aim'
                       : 'Rail Stance Ready · Press F or Right-Click to Aim'}
