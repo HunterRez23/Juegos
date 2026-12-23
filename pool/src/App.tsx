@@ -212,7 +212,7 @@ export const App: React.FC = () => {
     match.variant === '9ball' ? getLowestRemainingBallId(uiBalls) : null;
 
   const isHumanAiming =
-    match.phase === 'aiming' && !match.ballInHand && (match.mode !== 'ai' || match.currentPlayer === 1);
+    match.phase === 'aiming' && (match.mode !== 'ai' || match.currentPlayer === 1);
 
   const p1OnEight =
     match.variant === '8ball' && isPlayerOnEightBall(uiBalls, match.groups[0]);
@@ -480,7 +480,7 @@ export const App: React.FC = () => {
             </span>
           ) : (
             <span>
-              <kbd>Drag</kbd>/<kbd>Scroll</kbd>/<kbd>Q</kbd><kbd>E</kbd> Aim · Drag Cue on Break ·{' '}
+              <kbd>Drag</kbd>/<kbd>Scroll</kbd>/<kbd>Q</kbd><kbd>E</kbd> Aim · Drag Cue on Break/Foul ·{' '}
               <kbd>SHOOT</kbd>/<kbd>Space</kbd> Strike · <kbd>F</kbd> 3D
             </span>
           )}

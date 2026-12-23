@@ -24,6 +24,7 @@ import {
   getTableTheme,
   HEAD_STRING_X,
   PLAY_H,
+  PLAY_W,
   POCKETS,
   RAIL_FRAME_PAD,
 } from '../game/table';
@@ -144,7 +145,6 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
     matchRef.current = match;
     const humanCanShoot =
       match.phase === 'aiming' &&
-      !match.ballInHand &&
       (match.mode !== 'ai' || match.currentPlayer === 1);
     setPowerBarInteractive(humanCanShoot);
   }, [match]);
@@ -263,7 +263,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
       const m = matchRef.current;
       const isHumanTurn =
         m.phase === 'aiming' &&
-        !m.ballInHand &&
+        !isDraggingBreakCueRef.current &&
         !pendingStrokeRef.current &&
         (m.mode !== 'ai' || m.currentPlayer === 1);
       if (!isHumanTurn) return;
@@ -504,6 +504,8 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
             onMatchUpdate((prev) => ({
               ...prev,
               phase: 'shooting',
+              ballInHand: false,
+              behindHeadString: false,
               calledPocketId:
                 stroke.calledPocketOverride !== undefined
                   ? stroke.calledPocketOverride
@@ -564,7 +566,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
               behindHeadString: false,
               phase: 'aiming',
               statusBanner: tel.cueBallScratched
-                ? 'Scratch — click table to place cue ball'
+                ? 'Scratch — drag cue ball anywhere & let go, or aim & shoot'
                 : tel.pocketedIds.length > 0
                 ? `Pocketed #${tel.pocketedIds.join(', #')} · Keep shooting`
                 : 'Practice Mode · Drag on table to aim, then pull Power or Right-Click to shoot',
@@ -648,12 +650,13 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
         accum = 0;
       }
 
-      const draggingBreakCue = isDraggingBreakCueRef.current;
-      const bihActive =
-        (m.ballInHand || draggingBreakCue) &&
+      const draggingCue = isDraggingBreakCueRef.current;
+      const canMoveCueNow =
+        (m.isBreakShot || m.ballInHand) &&
         m.phase === 'aiming' &&
         (m.mode !== 'ai' || m.currentPlayer === 1);
-      const bihBehindLine = draggingBreakCue ? true : m.behindHeadString;
+      const bihActive = draggingCue && canMoveCueNow;
+      const bihBehindLine = m.isBreakShot ? true : m.behindHeadString;
       const bihValid = bihActive
         ? isValidCueBallPlacement(
             balls,
@@ -664,17 +667,11 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
         : true;
 
       const breakMoveHint =
-        m.isBreakShot &&
-        !m.ballInHand &&
-        !draggingBreakCue &&
-        m.phase === 'aiming' &&
-        !pendingStrokeRef.current &&
-        (m.mode !== 'ai' || m.currentPlayer === 1);
+        canMoveCueNow && !draggingCue && !pendingStrokeRef.current;
 
       const showCue =
         (m.phase === 'aiming' || m.phase === 'aiThinking' || pendingStrokeRef.current !== null) &&
-        !m.ballInHand &&
-        !draggingBreakCue;
+        !draggingCue;
 
       const legalTargets = getLegalTargetIds(
         balls,
@@ -760,37 +757,30 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
     !pendingStrokeRef.current &&
     (match.mode !== 'ai' || match.currentPlayer === 1);
 
+  const canMoveCueBall = isHumanTurn && (match.isBreakShot || match.ballInHand);
+
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!isHumanTurn) return;
     const pt = clientToSlate(e.clientX, e.clientY);
     if (!pt) return;
 
-    // 0. Break-Shot Cue Ball Dragging inside the kitchen (behind head string)
+    // 0. Dragging cue ball directly (works identically on Break Shot AND Ball-in-Hand — release to let go!)
     if (isDraggingBreakCueRef.current) {
-      const clampedX = Math.max(BALL_R + 2, Math.min(HEAD_STRING_X - BALL_R * 0.2, pt.x));
+      const behindLine = match.isBreakShot ? true : match.behindHeadString;
+      const maxX = behindLine ? HEAD_STRING_X - BALL_R * 0.2 : PLAY_W - BALL_R - 2;
+      const clampedX = Math.max(BALL_R + 2, Math.min(maxX, pt.x));
       const clampedY = Math.max(BALL_R + 2, Math.min(PLAY_H - BALL_R - 2, pt.y));
       bihPreviewRef.current = { x: clampedX, y: clampedY };
       const cue = ballsRef.current.find((b) => b.id === 0);
-      if (cue && isValidCueBallPlacement(ballsRef.current, clampedX, clampedY, true)) {
+      if (cue && isValidCueBallPlacement(ballsRef.current, clampedX, clampedY, behindLine)) {
         cue.x = clampedX;
         cue.y = clampedY;
       }
       return;
     }
 
-    // 1. Ball-in-Hand placement preview
-    if (match.ballInHand) {
-      bihPreviewRef.current = pt;
-      const cue = ballsRef.current.find((b) => b.id === 0);
-      if (cue && isValidCueBallPlacement(ballsRef.current, pt.x, pt.y, match.behindHeadString)) {
-        cue.x = pt.x;
-        cue.y = pt.y;
-      }
-      return;
-    }
-
-    // Hover feedback when pointer is over the movable break cue ball
-    if (match.isBreakShot && !isAimDraggingRef.current && !isPullingRef.current) {
+    // Hover feedback when pointer is over the movable cue ball (Break Shot or Ball-in-Hand)
+    if (canMoveCueBall && !isAimDraggingRef.current && !isPullingRef.current) {
       const cue = ballsRef.current.find((b) => b.id === 0);
       const overCue = Boolean(cue && Math.hypot(pt.x - cue.x, pt.y - cue.y) <= BALL_R + 10);
       if (overCue !== hoveringBreakCue) {
@@ -848,7 +838,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
 
     // Right-Click on table -> Lock-aim Pull-Back Power Draw (release to strike!)
     if (e.button === 2) {
-      if (match.ballInHand) return;
+      if (isDraggingBreakCueRef.current) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       isAimDraggingRef.current = false;
       isPullingRef.current = true;
@@ -860,29 +850,8 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
 
     if (e.button !== 0) return;
 
-    // 1. Place Cue Ball during Ball-in-Hand
-    if (match.ballInHand) {
-      if (isValidCueBallPlacement(ballsRef.current, pt.x, pt.y, match.behindHeadString)) {
-        const cue = ballsRef.current.find((b) => b.id === 0);
-        if (cue) {
-          cue.x = pt.x;
-          cue.y = pt.y;
-          cue.pocketed = false;
-          cue.dropping = false;
-        }
-        onMatchUpdate((prev) => ({
-          ...prev,
-          ballInHand: false,
-          behindHeadString: false,
-          statusBanner: `${prev.playerNames[prev.currentPlayer - 1]} · Drag to aim, then pull Power Bar or Right-Click to shoot`,
-          statusTone: 'neutral',
-        }));
-      }
-      return;
-    }
-
-    // 2. On Break Shot, clicking directly on the cue ball grabs it to reposition anywhere in the kitchen!
-    if (match.isBreakShot) {
+    // 1. On Break Shot OR Ball-in-Hand, clicking directly on the cue ball grabs it to drag & release cleanly!
+    if (canMoveCueBall) {
       const cue = ballsRef.current.find((b) => b.id === 0);
       if (cue && !cue.pocketed && Math.hypot(pt.x - cue.x, pt.y - cue.y) <= BALL_R + 10) {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -892,7 +861,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
       }
     }
 
-    // 3. Clicking directly on a pocket when on the 8-Ball calls that pocket
+    // 2. Clicking directly on a pocket when on the 8-Ball calls that pocket
     const onEight =
       match.variant === '8ball' &&
       match.mode !== 'practice' &&
@@ -919,14 +888,16 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    // Finish break-shot cue ball drag placement
+    // Finish cue ball drag placement (Break Shot or Ball-in-Hand)
     if (isDraggingBreakCueRef.current) {
       isDraggingBreakCueRef.current = false;
-      const cue = ballsRef.current.find((b) => b.id === 0);
-      const apex = ballsRef.current.find((b) => b.id === 1 && !b.pocketed);
-      if (cue && apex) {
-        // Auto-point aim cleanly toward the rack apex from the new break spot!
-        aimAngleRef.current = Math.atan2(apex.y - cue.y, apex.x - cue.x);
+      if (match.isBreakShot) {
+        const cue = ballsRef.current.find((b) => b.id === 0);
+        const apex = ballsRef.current.find((b) => b.id === 1 && !b.pocketed);
+        if (cue && apex) {
+          // Auto-point aim cleanly toward the rack apex from the new break spot!
+          aimAngleRef.current = Math.atan2(apex.y - cue.y, apex.x - cue.x);
+        }
       }
       return;
     }
@@ -962,7 +933,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    if (!isHumanTurn || match.ballInHand || isPullingRef.current) return;
+    if (!isHumanTurn || isDraggingBreakCueRef.current || isPullingRef.current) return;
     // Ultra-fine 0.14 deg micro-nudge per scroll tick (0.04 deg with Shift)
     const step = (shiftHeldRef.current ? 0.0007 : 0.0024) * (e.deltaY > 0 ? 1 : -1);
     aimAngleRef.current = normalizeAngle(aimAngleRef.current + step);
@@ -982,7 +953,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   };
 
   const handlePowerBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isHumanTurn || match.ballInHand) return;
+    if (!isHumanTurn || isDraggingBreakCueRef.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     powerBarDragging.current = true;
     updatePowerBar(e.clientY);
@@ -1010,7 +981,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
       <div ref={containerRef} className="table-canvas-box">
         <canvas
           ref={canvasRef}
-          className={`pool-canvas ${match.ballInHand || hoveringBreakCue ? 'is-bih' : ''}`}
+          className={`pool-canvas ${hoveringBreakCue ? 'is-bih' : ''}`}
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
           onPointerUp={handlePointerUp}

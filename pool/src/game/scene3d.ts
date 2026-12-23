@@ -172,10 +172,11 @@ export class PoolScene3D {
   private cachedStanceHalfArc = -1;
   private walkPreviewBeam!: THREE.Mesh;
 
-  // 3D Chalk particles & subtle break impact camera punch
+  // 3D Chalk particles, subtle break impact camera punch & smooth post-shot rise timer
   private chalkParticles: ChalkParticle3D[] = [];
   private chalkGeo = new THREE.SphereGeometry(0.0048, 6, 6);
   private shakeStrength = 0;
+  private shotStandBlend = 0;
 
   public readonly camRig: CameraRigState = {
     mode: 'walk',
@@ -424,6 +425,52 @@ export class PoolScene3D {
       this.camRig.walkYaw = Math.atan2(-dx, -dz);
       this.camRig.walkPitch = -0.32;
     }
+  }
+
+  /**
+   * Smoothly stands the player up right where they took the shot (taking a natural step back
+   * if needed so all 6 pockets & the entire 9ft table fit cleanly in frame) and switches into
+   * free Walk 3D so they can either watch the panoramic view hands-free OR freely move the
+   * camera (Drag) and walk around (WASD) while the balls are still rolling!
+   */
+  public riseToFullTableView(aimAngle: number): void {
+    const rig = this.camRig;
+    let ux = rig.walkPos.x;
+    let uz = rig.walkPos.z;
+    const curDist = Math.hypot(ux, uz);
+    if (curDist < 0.25) {
+      ux = -Math.cos(aimAngle);
+      uz = -Math.sin(aimAngle);
+    } else {
+      ux /= curDist;
+      uz /= curDist;
+    }
+
+    const aspectScale = Math.max(1, Math.min(1.18, 1.62 / Math.max(0.85, this.camera.aspect)));
+    const rx = 2.58 * aspectScale;
+    const rz = 2.28 * aspectScale;
+    const minDist = 1 / Math.hypot(ux / rx, uz / rz);
+    const targetDist = Math.max(curDist, minDist);
+
+    const nx = Math.max(-3.1, Math.min(3.1, ux * targetDist));
+    const nz = Math.max(-2.55, Math.min(2.55, uz * targetDist));
+
+    rig.walkCrouch = 0;
+    rig.walkPos.set(nx, 1.62, nz);
+
+    const dx = -nx;
+    const dz = -nz;
+    const horizDist = Math.hypot(dx, dz);
+    if (horizDist > 0.1) {
+      rig.walkYaw = Math.atan2(-dx, -dz);
+      const dy = TABLE_Y - rig.walkPos.y;
+      rig.walkPitch = Math.max(-0.56, Math.min(-0.22, Math.atan2(dy, horizDist)));
+    }
+    this.shotStandBlend = 0.72;
+  }
+
+  public cancelShotStandBlend(): void {
+    this.shotStandBlend = 0;
   }
 
   public syncWalkBehindCue(cueBall: BallState, aimAngle: number): void {
@@ -2729,7 +2776,12 @@ export class PoolScene3D {
       rig.currentLook.copy(desiredLook);
       rig.initialized = true;
     } else {
-      const lerpRate = rig.mode === 'walk' ? 16 : 9.5;
+      let lerpRate = rig.mode === 'walk' ? 16 : 9.5;
+      if (rig.mode === 'walk' && this.shotStandBlend > 0) {
+        this.shotStandBlend = Math.max(0, this.shotStandBlend - dt);
+        const t = 1 - this.shotStandBlend / 0.72;
+        lerpRate = 5.8 + t * (16 - 5.8);
+      }
       const factor = 1 - Math.exp(-lerpRate * dt);
       rig.currentPos.lerp(desiredPos, factor);
       rig.currentLook.lerp(desiredLook, factor);

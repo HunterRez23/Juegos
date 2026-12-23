@@ -181,15 +181,19 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   const spaceChargingRef = useRef(false);
   const spaceDirRef = useRef(1);
 
-  // Break-shot cue ball drag / Ball-in-Hand state
+  // Cue ball drag / optional click-to-place toggle (works identically on Break Shot AND Ball-in-Hand!)
   const isDraggingCueRef = useRef(false);
   const bihPreviewRef = useRef<Vec2>({ x: HEAD_STRING_X - 20, y: PLAY_H / 2 });
   const hoverClientPosRef = useRef<Vec2 | null>(null);
   const bihPointerDownPosRef = useRef<Vec2 | null>(null);
   const bihLookDraggedRef = useRef(false);
   const bihDownButtonRef = useRef<number>(-1);
-  const [placingBreakCue, setPlacingBreakCue] = useState(false);
-  const placingBreakCueRef = useRef(false);
+  const [placingCueMode, setPlacingCueMode] = useState(false);
+  const placingCueModeRef = useRef(false);
+  const [hoveringMovableCue, setHoveringMovableCue] = useState(false);
+
+  // Post-shot camera transition guard so rising into Full-Table Walk isn't overwritten by faceCueBallInWalk
+  const suppressAimToWalkFaceCueRef = useRef(false);
 
   // AI shot animation timer
   const aiTimerRef = useRef(0);
@@ -213,11 +217,10 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     matchRef.current = match;
     const humanCanShoot =
       match.phase === 'aiming' &&
-      !match.ballInHand &&
-      !placingBreakCueRef.current &&
+      !placingCueModeRef.current &&
       (match.mode !== 'ai' || match.currentPlayer === 1);
     setPowerBarInteractive(humanCanShoot);
-  }, [match, placingBreakCue]);
+  }, [match, placingCueMode]);
 
   useEffect(() => {
     spinRef.current = spin;
@@ -228,8 +231,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   }, [aimGuideLevel]);
 
   useEffect(() => {
-    placingBreakCueRef.current = placingBreakCue;
-  }, [placingBreakCue]);
+    placingCueModeRef.current = placingCueMode;
+  }, [placingCueMode]);
 
   // Smoothly validate you're standing at the table & lock your real physical stance cone!
   useEffect(() => {
@@ -241,47 +244,59 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     }
 
     const cueBall = ballsRef.current.find((b) => b.id === 0);
-    if (prevMode === 'walk' && cameraMode === 'aim' && cueBall && !cueBall.pocketed) {
-      const railDistM = s3d.getDistanceToTableRail();
-      if (railDistM > MAX_TABLE_STAND_DIST_M) {
-        // Only block if you're standing far away in the lounge away from the pool table!
-        showReachNotice('Walk up to the table rail (WASD) to take your stance');
+    if (prevMode === 'walk' && cameraMode === 'aim') {
+      if (matchRef.current.phase === 'shooting') {
+        // Stay in free Walk 3D while balls are rolling so you can watch the full table & move freely!
         onCameraModeChange('walk');
         return;
       }
+      if (cueBall && !cueBall.pocketed) {
+        const railDistM = s3d.getDistanceToTableRail();
+        if (railDistM > MAX_TABLE_STAND_DIST_M) {
+          // Only block if you're standing far away in the lounge away from the pool table!
+          showReachNotice('Walk up to the table rail (WASD) to take your stance');
+          onCameraModeChange('walk');
+          return;
+        }
 
-      // Compute natural stance arc from your side of the table:
-      // - Standing at the left/right end rail: long bridge stance (+-22°) lets you shoot any length down the table!
-      // - Standing beside a side rail next to the cue ball: lean-over stance (up to +-55°) lets you shoot straight along the rail!
-      const cueDistM = s3d.getDistanceToCue(cueBall);
-      const approachAngle = s3d.getApproachAngleToCue(cueBall);
-      const halfArc = getStanceHalfArcRad(cueDistM);
-      const isBridge = cueDistM > 1.72;
+        // Compute natural stance arc from your side of the table:
+        // - Standing at the left/right end rail: long bridge stance (+-22°) lets you shoot any length down the table!
+        // - Standing beside a side rail next to the cue ball: lean-over stance (up to +-55°) lets you shoot straight along the rail!
+        const cueDistM = s3d.getDistanceToCue(cueBall);
+        const approachAngle = s3d.getApproachAngleToCue(cueBall);
+        const halfArc = getStanceHalfArcRad(cueDistM);
+        const isBridge = cueDistM > 1.72;
 
-      stanceCenterAngleRef.current = approachAngle;
-      stanceHalfArcRef.current = halfArc;
-      stanceIsBridgeRef.current = isBridge;
+        stanceCenterAngleRef.current = approachAngle;
+        stanceHalfArcRef.current = halfArc;
+        stanceIsBridgeRef.current = isBridge;
 
-      // If you were looking toward an object ball within your lean/bridge arc, drop straight onto that line!
-      const lookAngle = s3d.getWalkLookAngle();
-      const lookDiff = normalizeAngle(lookAngle - approachAngle);
-      const clampedStart =
-        Math.abs(lookDiff) <= halfArc + 0.18
-          ? normalizeAngle(approachAngle + Math.max(-halfArc, Math.min(halfArc, lookDiff)))
-          : approachAngle;
+        // If you were looking toward an object ball within your lean/bridge arc, drop straight onto that line!
+        const lookAngle = s3d.getWalkLookAngle();
+        const lookDiff = normalizeAngle(lookAngle - approachAngle);
+        const clampedStart =
+          Math.abs(lookDiff) <= halfArc + 0.18
+            ? normalizeAngle(approachAngle + Math.max(-halfArc, Math.min(halfArc, lookDiff)))
+            : approachAngle;
 
-      aimAngleRef.current = clampedStart;
-      visualAngleRef.current = clampedStart;
-      atStanceLimitRef.current = false;
-      setAimStanceUi({
-        degOffset: Math.round((normalizeAngle(clampedStart - approachAngle) * 180) / Math.PI),
-        maxDeg: Math.round((halfArc * 180) / Math.PI),
-        isBridge,
-        atLimit: false,
-      });
-    } else if (prevMode === 'aim' && cameraMode === 'walk' && cueBall && !cueBall.pocketed) {
-      // Stand right back up where your feet were planted facing your line!
-      s3d.faceCueBallInWalk(cueBall);
+        aimAngleRef.current = clampedStart;
+        visualAngleRef.current = clampedStart;
+        atStanceLimitRef.current = false;
+        setAimStanceUi({
+          degOffset: Math.round((normalizeAngle(clampedStart - approachAngle) * 180) / Math.PI),
+          maxDeg: Math.round((halfArc * 180) / Math.PI),
+          isBridge,
+          atLimit: false,
+        });
+      }
+    } else if (prevMode === 'aim' && cameraMode === 'walk') {
+      if (suppressAimToWalkFaceCueRef.current) {
+        // Post-shot rise already framed the whole table from where you stood!
+        suppressAimToWalkFaceCueRef.current = false;
+      } else if (cueBall && !cueBall.pocketed) {
+        // Stand right back up where your feet were planted facing your line!
+        s3d.faceCueBallInWalk(cueBall);
+      }
       atStanceLimitRef.current = false;
     }
 
@@ -315,7 +330,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     pendingStrokeRef.current = null;
     aiPlanRef.current = null;
     aiTimerRef.current = 0;
-    setPlacingBreakCue(false);
+    setPlacingCueMode(false);
+    setHoveringMovableCue(false);
+    suppressAimToWalkFaceCueRef.current = false;
     bihPreviewRef.current = { x: HEAD_STRING_X - 20, y: PLAY_H / 2 };
     setPowerUi(0);
     scene3dRef.current?.resetBallOrientations(ballsRef.current);
@@ -367,8 +384,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         const m = matchRef.current;
         const canShoot =
           m.phase === 'aiming' &&
-          !m.ballInHand &&
-          !placingBreakCueRef.current &&
+          !placingCueModeRef.current &&
+          !isDraggingCueRef.current &&
           !pendingStrokeRef.current &&
           (m.mode !== 'ai' || m.currentPlayer === 1);
         if (canShoot && !e.repeat) {
@@ -391,8 +408,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           spaceChargingRef.current = false;
           pullPowerRef.current = 0;
           setPowerUi(0);
-        } else if (placingBreakCueRef.current) {
-          setPlacingBreakCue(false);
+        } else if (placingCueModeRef.current) {
+          setPlacingCueMode(false);
         }
       }
     };
@@ -526,6 +543,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
           (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
         const crouch = keys.has('KeyC') || fineShift;
+        if (fwd !== 0 || strafe !== 0 || keys.has('KeyQ') || keys.has('KeyE')) {
+          s3d.cancelShotStandBlend();
+        }
         s3d.moveWalkPlayer(fwd, strafe, crouch, rawDt);
 
         if (keys.has('KeyQ')) s3d.camRig.walkYaw += 1.65 * rawDt;
@@ -652,9 +672,20 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               s3d.triggerImpactShake((stroke.power - 0.72) / 0.28);
             }
 
+            // Immediately rise smoothly from crouched Aim stance into a panoramic Full-Table View
+            // right from where you stood — AND unlock full Walk (WASD) + Look (360° Drag) mid-shot!
+            if (cameraModeRef.current === 'aim') {
+              s3d.riseToFullTableView(stroke.angle);
+              s3d.camRig.mode = 'walk';
+              suppressAimToWalkFaceCueRef.current = true;
+              onCameraModeChange('walk');
+            }
+
             onMatchUpdate((prev) => ({
               ...prev,
               phase: 'shooting',
+              ballInHand: false,
+              behindHeadString: false,
               calledPocketId:
                 stroke.calledPocketOverride !== undefined
                   ? stroke.calledPocketOverride
@@ -703,10 +734,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
             }
             onSyncBallsUi([...balls]);
             onResetSpin();
-            // Real-life rhythm: stand back up into Walk 3D looking at where the cue ball stopped
-            // so you walk around the table to line up your next shot!
-            s3d.faceCueBallInWalk(cue);
+            // Keep player's panoramic full-table view (or wherever they walked/looked during the shot!)
             if (cameraModeRef.current === 'aim') {
+              s3d.faceCueBallInWalk(cue);
               onCameraModeChange('walk');
             }
             onMatchUpdate((prev) => ({
@@ -716,7 +746,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               behindHeadString: false,
               phase: 'aiming',
               statusBanner: tel.cueBallScratched
-                ? 'Scratch — click felt to place cue ball'
+                ? 'Scratch — drag cue ball anywhere & let go, or press F to aim'
                 : tel.pocketedIds.length > 0
                 ? `Pocketed #${tel.pocketedIds.join(', #')} · Walk to your next angle (WASD) & press F`
                 : 'Practice Mode · Walk around (WASD) to line up your body & press F to aim',
@@ -772,9 +802,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
             onSyncBallsUi([...balls]);
             onResetSpin();
 
-            // Naturally stand up into Walk 3D facing the cue ball's new spot so you physically walk to your next shot!
-            s3d.faceCueBallInWalk(cue);
+            // Keep the player's panoramic full-table view or custom mid-shot position intact!
             if (cameraModeRef.current === 'aim') {
+              s3d.faceCueBallInWalk(cue);
               onCameraModeChange('walk');
             }
 
@@ -807,14 +837,17 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       }
 
       // 5. Render 3D Scene Frame
-      const draggingCue = isDraggingCueRef.current || placingBreakCueRef.current;
-      const bihActive =
-        (m.ballInHand || draggingCue) &&
+      // Only show active placement shading/cursor-tracking while actively dragging the cue ball
+      // OR when the optional "Move Cue Ball" toggle is active (NOT glued to cursor automatically on foul!)
+      const draggingCue = isDraggingCueRef.current || placingCueModeRef.current;
+      const canMoveCueNow =
+        (m.isBreakShot || m.ballInHand) &&
         m.phase === 'aiming' &&
         (m.mode !== 'ai' || m.currentPlayer === 1);
-      const bihBehindLine = draggingCue ? true : m.behindHeadString;
+      const bihActive = draggingCue && canMoveCueNow;
+      const bihBehindLine = m.isBreakShot ? true : m.behindHeadString;
 
-      // Continuously re-project cue ball preview as you walk (WASD) or turn (Q/E) around the table!
+      // Continuously re-project cue ball while holding/dragging it as you walk (WASD) or turn (Q/E)!
       if (bihActive && !isWalkLookingRef.current && hoverClientPosRef.current && canvasRef.current) {
         const pt = s3d.screenToSlate(
           hoverClientPosRef.current.x,
@@ -872,11 +905,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         isPlayerOnEightBall(balls, m.groups[m.currentPlayer - 1]);
 
       const breakMoveHint =
-        m.isBreakShot &&
-        !bihActive &&
-        m.phase === 'aiming' &&
-        !pendingStrokeRef.current &&
-        (m.mode !== 'ai' || m.currentPlayer === 1);
+        canMoveCueNow && !bihActive && !pendingStrokeRef.current;
 
       const cueBallNow = balls.find((b) => b.id === 0);
       const humanAimTurn =
@@ -980,6 +1009,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     !pendingStrokeRef.current &&
     (match.mode !== 'ai' || match.currentPlayer === 1);
 
+  const canMoveCueBall = isHumanTurn && (match.isBreakShot || match.ballInHand);
+
   const getSlateHit = (clientX: number, clientY: number): Vec2 | null => {
     const canvas = canvasRef.current;
     const s3d = scene3dRef.current;
@@ -992,12 +1023,12 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     if (!s3d) return;
     hoverClientPosRef.current = { x: e.clientX, y: e.clientY };
 
-    // 1. WALK LOOK (works both normally AND when Left-Dragging or Right-Dragging during Ball-in-Hand!)
+    // 1. WALK LOOK (works anytime in Walk 3D — including mid-shot while balls roll AND during Move Cue Ball!)
     if (isWalkLookingRef.current && lastClientPosRef.current) {
       const dx = e.clientX - lastClientPosRef.current.x;
       const dy = e.clientY - lastClientPosRef.current.y;
 
-      // During Ball-in-Hand / Move Cue Ball, wait until pointer drags >= 6px before locking out click-to-place
+      // During optional click-to-place mode, wait until pointer drags >= 6px before locking out click-to-drop
       if (bihPointerDownPosRef.current && !bihLookDraggedRef.current) {
         const totalMove = Math.hypot(
           e.clientX - bihPointerDownPosRef.current.x,
@@ -1010,6 +1041,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         }
       }
 
+      s3d.cancelShotStandBlend();
+
       s3d.camRig.walkYaw -= dx * 0.0048;
       s3d.camRig.walkPitch = Math.max(
         -1.18,
@@ -1019,11 +1052,11 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       return;
     }
 
-    // 2. Live Cue Ball hover/drag placement (Break kitchen drag or Ball-in-Hand)
-    if (isHumanTurn && (isDraggingCueRef.current || placingBreakCue || match.ballInHand)) {
+    // 2. Live Cue Ball drag (click-and-hold on cue ball) OR optional Move Cue Ball hover mode
+    if (canMoveCueBall && (isDraggingCueRef.current || placingCueMode)) {
       const pt = getSlateHit(e.clientX, e.clientY);
       if (pt) {
-        const behindLine = isDraggingCueRef.current || placingBreakCue ? true : match.behindHeadString;
+        const behindLine = match.isBreakShot ? true : match.behindHeadString;
         const maxX = behindLine ? HEAD_STRING_X - BALL_R * 0.2 : 1000 - BALL_R - 2;
         const cx = Math.max(BALL_R + 2, Math.min(maxX, pt.x));
         const cy = Math.max(BALL_R + 2, Math.min(PLAY_H - BALL_R - 2, pt.y));
@@ -1044,6 +1077,16 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       pullPowerRef.current = power;
       setPowerUi(power);
       return;
+    }
+
+    // Hover feedback when pointer is over the movable cue ball (Break Shot or Ball-in-Hand)
+    if (canMoveCueBall && !isAimDraggingRef.current && !isPullingRef.current && canvasRef.current) {
+      const overCue = s3d.hitsCueBall(e.clientX, e.clientY, canvasRef.current.getBoundingClientRect());
+      if (overCue !== hoveringMovableCue) {
+        setHoveringMovableCue(overCue);
+      }
+    } else if (hoveringMovableCue) {
+      setHoveringMovableCue(false);
     }
 
     // 4. AIM MODE: Left-Drag fine-pivots cue within planted stance cone!
@@ -1073,9 +1116,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     if (!s3d || !canvas) return;
     const rect = canvas.getBoundingClientRect();
 
-    // Right-Click during Ball-in-Hand / Move Cue Ball -> look 360° freely around the table!
+    // Right-Click during optional Move Cue Ball toggle -> look 360° freely around the table!
     if (e.button === 2) {
-      if (isHumanTurn && (match.ballInHand || placingBreakCue)) {
+      if (canMoveCueBall && placingCueMode) {
         if (cameraMode !== 'walk') onCameraModeChange('walk');
         e.currentTarget.setPointerCapture(e.pointerId);
         isWalkLookingRef.current = true;
@@ -1101,10 +1144,10 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
 
     if (e.button !== 0) return;
 
-    // 1. Placing cue ball (Ball-in-Hand or Move Cue Ball):
-    //    - Quick Click places the ball on the felt
+    // 1. Optional Move Cue Ball click-to-drop mode:
+    //    - Quick Click drops the ball right there and exits toggle (you can still drag it again anytime!)
     //    - Click & Drag rotates your 3D view left/right 360° so you can see the whole table!
-    if (isHumanTurn && (match.ballInHand || placingBreakCue)) {
+    if (canMoveCueBall && placingCueMode) {
       if (cameraMode !== 'walk') onCameraModeChange('walk');
       e.currentTarget.setPointerCapture(e.pointerId);
       isWalkLookingRef.current = true;
@@ -1115,8 +1158,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       return;
     }
 
-    // 2. Direct 3D Click on Cue Ball during Break Shot -> grab & drag in kitchen!
-    if (isHumanTurn && match.isBreakShot && s3d.hitsCueBall(e.clientX, e.clientY, rect)) {
+    // 2. Direct 3D Click & Drag on Cue Ball (works identically on Break Shot AND Ball-in-Hand!)
+    //    Hold to move (even while walking with WASD!), release to let go cleanly!
+    if (canMoveCueBall && s3d.hitsCueBall(e.clientX, e.clientY, rect)) {
       e.currentTarget.setPointerCapture(e.pointerId);
       isDraggingCueRef.current = true;
       const cue = ballsRef.current.find((b) => b.id === 0);
@@ -1147,7 +1191,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       }
     }
 
-    // 4. Camera Look (WALK) or Smooth Cue Aim (AIM / TOP)
+    // 4. Camera Look (WALK — also works freely during shots!) or Smooth Cue Aim (AIM / TOP)
     e.currentTarget.setPointerCapture(e.pointerId);
     lastClientPosRef.current = { x: e.clientX, y: e.clientY };
 
@@ -1167,7 +1211,10 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       const s3d = scene3dRef.current;
       if (cue && s3d && cameraMode === 'aim') {
         const newAngle = s3d.getApproachAngleToCue(cue);
+        const cueDistM = s3d.getDistanceToCue(cue);
         stanceCenterAngleRef.current = newAngle;
+        stanceHalfArcRef.current = getStanceHalfArcRad(cueDistM);
+        stanceIsBridgeRef.current = cueDistM > 1.72;
         aimAngleRef.current = newAngle;
         atStanceLimitRef.current = false;
       }
@@ -1190,13 +1237,13 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       isWalkLookingRef.current = false;
       lastClientPosRef.current = null;
 
-      // If this was a clean Left-Click (not a 360° look drag) during Ball-in-Hand / Move Cue Ball -> place cue ball!
+      // If this was a clean Left-Click (not a 360° look drag) during Move Cue Ball mode -> drop cue ball & release!
       const wasPlacementClick =
         bihPointerDownPosRef.current !== null &&
         bihDownButtonRef.current === 0 &&
         !bihLookDraggedRef.current &&
-        isHumanTurn &&
-        (match.ballInHand || placingBreakCue);
+        canMoveCueBall &&
+        placingCueMode;
 
       bihPointerDownPosRef.current = null;
       bihLookDraggedRef.current = false;
@@ -1204,7 +1251,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
 
       if (wasPlacementClick) {
         const pt = getSlateHit(e.clientX, e.clientY);
-        const behindLine = placingBreakCue ? true : match.behindHeadString;
+        const behindLine = match.isBreakShot ? true : match.behindHeadString;
         if (pt) {
           const maxX = behindLine ? HEAD_STRING_X - BALL_R * 0.2 : 1000 - BALL_R - 2;
           const cx = Math.max(BALL_R + 2, Math.min(maxX, pt.x));
@@ -1217,17 +1264,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               cue.pocketed = false;
               cue.dropping = false;
             }
-            if (placingBreakCue) {
-              setPlacingBreakCue(false);
-            } else {
-              onMatchUpdate((prev) => ({
-                ...prev,
-                ballInHand: false,
-                behindHeadString: false,
-                statusBanner: `${prev.playerNames[prev.currentPlayer - 1]} · Walk behind your shot (WASD) & press F to take stance`,
-                statusTone: 'neutral',
-              }));
-            }
+            setPlacingCueMode(false);
           }
         }
       }
@@ -1250,7 +1287,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    if (!isHumanTurn || match.ballInHand || placingBreakCue || isPullingRef.current) return;
+    if (!isHumanTurn || placingCueMode || isDraggingCueRef.current || isPullingRef.current) return;
     if (cameraMode === 'walk') return;
     const fine = keysHeldRef.current.has('ShiftLeft') || keysHeldRef.current.has('ShiftRight');
     const step = (fine ? 0.0007 : 0.0024) * (e.deltaY > 0 ? 1 : -1);
@@ -1268,7 +1305,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   };
 
   const handlePowerBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isHumanTurn || match.ballInHand || placingBreakCue) return;
+    if (!isHumanTurn || placingCueMode || isDraggingCueRef.current) return;
     if (cameraMode === 'walk') {
       const s3d = scene3dRef.current;
       if (s3d && s3d.getDistanceToTableRail() > MAX_TABLE_STAND_DIST_M) {
@@ -1305,7 +1342,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       <div ref={containerRef} className="canvas-3d-box">
         <canvas
           ref={canvasRef}
-          className={`pool-canvas-3d ${match.ballInHand || placingBreakCue ? 'is-bih' : ''}`}
+          className={`pool-canvas-3d ${placingCueMode || hoveringMovableCue ? 'is-bih' : ''}`}
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
           onPointerUp={handlePointerUp}
@@ -1321,7 +1358,14 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               <AlertCircle size={14} />
               <span>{reachToast}</span>
             </div>
-          ) : isHumanTurn && (match.ballInHand || placingBreakCue) ? (
+          ) : match.phase === 'shooting' && cameraMode === 'walk' ? (
+            <div className="stance-hud-pill is-aim">
+              <Footprints size={14} />
+              <span>
+                Watching Shot · <kbd>WASD</kbd> Walk · <kbd>Drag</kbd> Look 360°
+              </span>
+            </div>
+          ) : canMoveCueBall && placingCueMode ? (
             <div className="stance-hud-pill is-aim">
               <Move size={14} />
               <span>
@@ -1329,7 +1373,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
                 <kbd>V</kbd> 2D
               </span>
             </div>
-          ) : isHumanTurn && !match.ballInHand && !placingBreakCue && cameraMode === 'walk' ? (
+          ) : isHumanTurn && !placingCueMode && cameraMode === 'walk' ? (
             walkReachInfo.atTable ? (
               <button
                 type="button"
@@ -1339,7 +1383,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               >
                 <Crosshair size={14} />
                 <span>
-                  {walkReachInfo.isBridge
+                  {match.ballInHand
+                    ? 'Ball-in-Hand · Drag Cue Ball to Move, or Press F to Aim'
+                    : walkReachInfo.isBridge
                     ? 'Bridge Reach Ready · Press F or Right-Click to Aim'
                     : 'Rail Stance Ready · Press F or Right-Click to Aim'}
                 </span>
@@ -1348,11 +1394,13 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               <div className="stance-hud-pill is-far">
                 <Footprints size={14} />
                 <span>
-                  Walk up to the table rail (<kbd>WASD</kbd>) · {walkReachInfo.railDistM.toFixed(1)}m from rail
+                  {match.ballInHand
+                    ? `Ball-in-Hand · Walk up to table (WASD) · ${walkReachInfo.railDistM.toFixed(1)}m from rail`
+                    : `Walk up to the table rail (WASD) · ${walkReachInfo.railDistM.toFixed(1)}m from rail`}
                 </span>
               </div>
             )
-          ) : isHumanTurn && !match.ballInHand && !placingBreakCue && cameraMode === 'aim' ? (
+          ) : isHumanTurn && !placingCueMode && cameraMode === 'aim' ? (
             <div className={`stance-hud-pill ${aimStanceUi.atLimit ? 'is-warn' : 'is-aim'}`}>
               <Crosshair size={14} />
               {aimStanceUi.atLimit ? (
@@ -1371,21 +1419,25 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
             </div>
           ) : null}
 
-          {isHumanTurn && match.isBreakShot && !match.ballInHand && (
+          {canMoveCueBall && (
             <button
               type="button"
-              className={`move-cue-pill ${placingBreakCue ? 'is-active' : ''}`}
+              className={`move-cue-pill ${placingCueMode ? 'is-active' : ''}`}
               onClick={() => {
-                setPlacingBreakCue((prev) => {
+                setPlacingCueMode((prev) => {
                   const next = !prev;
                   if (next && cameraMode !== 'walk') onCameraModeChange('walk');
                   return next;
                 });
               }}
-              title="Reposition cue ball anywhere behind the break line"
+              title={
+                match.isBreakShot || match.behindHeadString
+                  ? 'Reposition cue ball anywhere behind the break line (or drag the cue ball directly)'
+                  : 'Reposition cue ball anywhere on the table (or drag the cue ball directly)'
+              }
             >
               <Move size={14} />
-              <span>{placingBreakCue ? 'Cancel Move' : 'Move Cue Ball'}</span>
+              <span>{placingCueMode ? 'Done Moving' : 'Move Cue Ball'}</span>
             </button>
           )}
         </div>
