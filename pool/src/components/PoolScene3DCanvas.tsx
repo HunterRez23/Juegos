@@ -63,6 +63,7 @@ interface PoolScene3DCanvasProps {
   aimGuideLevel: AimGuideLevel;
   rackVersion: number;
   cameraMode: CameraMode3D;
+  setupOpen: boolean;
   aimAngleRef: React.MutableRefObject<number>;
   telemetryRef: React.MutableRefObject<ShotTelemetry>;
   shotLegalTargetsRef: React.MutableRefObject<number[]>;
@@ -102,6 +103,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   aimGuideLevel,
   rackVersion,
   cameraMode,
+  setupOpen,
   aimAngleRef,
   telemetryRef,
   shotLegalTargetsRef,
@@ -212,19 +214,33 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   // Post-shot camera transition guard so rising into Full-Table Walk isn't overwritten by faceCueBallInWalk
   const suppressAimToWalkFaceCueRef = useRef(false);
 
-  // Active 3D Bar Brawl state & zero-churn HUD snapshot + FPS Pointer Lock
+  // Active 3D Bar Brawl state & zero-churn HUD snapshot + Always-On Walk/Brawl FPS Pointer Lock
+  // (Automatically unlocked whenever Aiming in 3D, placing cue ball, in modals, or pressing Esc!)
   const brawlRef = useRef<BrawlSessionState | null>(null);
   const [brawlHud, setBrawlHud] = useState<BrawlHudSnapshot | null>(null);
-  const [brawlPointerLocked, setBrawlPointerLocked] = useState(false);
-  const brawlPointerLockedRef = useRef(false);
-  const wantBrawlPointerLockRef = useRef(false);
+  const [fpsPointerLocked, setFpsPointerLocked] = useState(false);
+  const fpsPointerLockedRef = useRef(false);
+  const wantFpsPointerLockRef = useRef(false);
+  const setupOpenRef = useRef(setupOpen);
+  setupOpenRef.current = setupOpen;
   const brawlBlockingRef = useRef(false);
   const brawlLeftDownPosRef = useRef<Vec2 | null>(null);
   const brawlLeftDraggedRef = useRef(false);
   const lastBrawlHudSyncRef = useRef(0);
 
-  const requestBrawlPointerLock = useCallback(() => {
-    wantBrawlPointerLockRef.current = true;
+  const shouldUseFpsPointerLock = useCallback(() => {
+    const m = matchRef.current;
+    if (setupOpenRef.current || m.phase === 'gameOver') return false;
+    if (m.phase === 'brawling') return true;
+    return (
+      cameraModeRef.current === 'walk' &&
+      !placingCueModeRef.current &&
+      !isDraggingCueRef.current
+    );
+  }, []);
+
+  const requestFpsPointerLock = useCallback(() => {
+    wantFpsPointerLockRef.current = true;
     const canvas = canvasRef.current;
     if (!canvas || typeof document === 'undefined' || document.pointerLockElement === canvas) {
       return;
@@ -235,12 +251,12 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         maybePromise.catch(() => {});
       }
     } catch {
-      // Browser may require a direct click before granting pointer lock; next click retries!
+      // Browser may require a direct click before granting pointer lock; clicking 3D view locks immediately!
     }
   }, []);
 
-  const exitBrawlPointerLock = useCallback(() => {
-    wantBrawlPointerLockRef.current = false;
+  const exitFpsPointerLock = useCallback(() => {
+    wantFpsPointerLockRef.current = false;
     if (typeof document === 'undefined' || !document.pointerLockElement) return;
     try {
       document.exitPointerLock?.();
@@ -317,38 +333,43 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       !placingCueModeRef.current &&
       (match.mode !== 'ai' || match.currentPlayer === 1);
     setPowerBarInteractive(humanCanShoot);
-    if (match.phase === 'brawling') {
-      wantBrawlPointerLockRef.current = true;
-      requestBrawlPointerLock();
-    } else if (!wantBrawlPointerLockRef.current && brawlPointerLockedRef.current) {
-      exitBrawlPointerLock();
-    }
-  }, [match, placingCueMode, requestBrawlPointerLock, exitBrawlPointerLock]);
 
-  // FPS Pointer Lock lifecycle & raw movementX/Y camera rotation during Bar Brawls
+    if (setupOpen || match.phase === 'gameOver' || placingCueMode || cameraMode === 'top') {
+      exitFpsPointerLock();
+    } else if (match.phase === 'brawling') {
+      requestFpsPointerLock();
+    }
+  }, [match, placingCueMode, setupOpen, cameraMode, requestFpsPointerLock, exitFpsPointerLock]);
+
+  // FPS Pointer Lock lifecycle & raw movementX/Y camera rotation for BOTH Walk 3D AND Bar Brawls!
   useEffect(() => {
     const onPointerLockChange = () => {
       const locked =
         typeof document !== 'undefined' &&
         canvasRef.current !== null &&
         document.pointerLockElement === canvasRef.current;
-      brawlPointerLockedRef.current = locked;
-      setBrawlPointerLocked(locked);
-      if (locked && !wantBrawlPointerLockRef.current && matchRef.current.phase !== 'brawling') {
-        exitBrawlPointerLock();
+      fpsPointerLockedRef.current = locked;
+      setFpsPointerLocked(locked);
+      if (locked && !wantFpsPointerLockRef.current && !shouldUseFpsPointerLock()) {
+        exitFpsPointerLock();
       }
     };
 
     const onLockedMouseMove = (e: MouseEvent) => {
-      if (!brawlPointerLockedRef.current || matchRef.current.phase !== 'brawling') return;
+      if (!fpsPointerLockedRef.current) return;
+      const inBrawl = matchRef.current.phase === 'brawling';
+      if (!inBrawl && cameraModeRef.current !== 'walk') return;
       const s3d = scene3dRef.current;
       if (!s3d) return;
       // Ignore occasional pointer-lock warp spikes (>300px single-event jump)
       if (Math.abs(e.movementX) > 300 || Math.abs(e.movementY) > 300) return;
-      s3d.camRig.walkYaw -= e.movementX * 0.0028;
+
+      s3d.cancelShotStandBlend();
+      s3d.camRig.walkYaw -= e.movementX * 0.0026;
+      const minPitch = inBrawl ? -0.65 : -1.18;
       s3d.camRig.walkPitch = Math.max(
-        -0.65,
-        Math.min(0.45, s3d.camRig.walkPitch - e.movementY * 0.0024),
+        minPitch,
+        Math.min(0.45, s3d.camRig.walkPitch - e.movementY * 0.0022),
       );
     };
 
@@ -356,7 +377,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       if (e.button === 2 && brawlBlockingRef.current) {
         brawlBlockingRef.current = false;
       }
-      if (e.button === 0 && matchRef.current.phase === 'brawling' && isWalkLookingRef.current) {
+      if (e.button === 0 && isWalkLookingRef.current) {
         isWalkLookingRef.current = false;
         lastClientPosRef.current = null;
       }
@@ -369,9 +390,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('mousemove', onLockedMouseMove);
       window.removeEventListener('mouseup', onWindowMouseUp);
-      exitBrawlPointerLock();
+      exitFpsPointerLock();
     };
-  }, [exitBrawlPointerLock]);
+  }, [exitFpsPointerLock, shouldUseFpsPointerLock]);
 
   useEffect(() => {
     spinRef.current = spin;
@@ -439,6 +460,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           isBridge,
           atLimit: false,
         });
+        // Stepping into Aim 3D -> immediately unlock pointer so you can aim, spin, and pull SHOOT freely!
+        exitFpsPointerLock();
       }
     } else if (prevMode === 'aim' && cameraMode === 'walk') {
       if (suppressAimToWalkFaceCueRef.current) {
@@ -449,11 +472,23 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         s3d.faceCueBallInWalk(cueBall);
       }
       atStanceLimitRef.current = false;
+      // Returning from Aim 3D back to Walk 3D -> automatically re-lock pointer for smooth FPS walking!
+      if (!setupOpenRef.current && !placingCueModeRef.current && matchRef.current.phase !== 'gameOver') {
+        requestFpsPointerLock();
+      }
     }
 
     cameraModeRef.current = cameraMode;
     s3d.camRig.mode = cameraMode;
-  }, [cameraMode, ballsRef, aimAngleRef, onCameraModeChange, showReachNotice]);
+  }, [
+    cameraMode,
+    ballsRef,
+    aimAngleRef,
+    onCameraModeChange,
+    showReachNotice,
+    exitFpsPointerLock,
+    requestFpsPointerLock,
+  ]);
 
   // Cleanup reach toast timer on unmount
   useEffect(() => {
@@ -488,7 +523,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     brawlBlockingRef.current = false;
     setBrawlHud(null);
     billiardAudio.stopBrawlMusic();
-    exitBrawlPointerLock();
+    exitFpsPointerLock();
     bihPreviewRef.current = { x: HEAD_STRING_X - 20, y: PLAY_H / 2 };
     setPowerUi(0);
     scene3dRef.current?.resetBallOrientations(ballsRef.current);
@@ -579,7 +614,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           !pendingStrokeRef.current &&
           (m.mode !== 'ai' || m.currentPlayer === 1)
         ) {
-          requestBrawlPointerLock();
+          requestFpsPointerLock();
           onProvokeBrawl();
           return;
         }
@@ -657,7 +692,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     handleBrawlEvents,
     onCameraModeChange,
     onProvokeBrawl,
-    requestBrawlPointerLock,
+    requestFpsPointerLock,
     setPowerUi,
     snapFaceNearestBrawlEnemy,
   ]);
@@ -1123,7 +1158,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           }
           handleBrawlEvents([{ type: 'start' }], s3d);
           billiardAudio.startBrawlMusic();
-          requestBrawlPointerLock();
+          requestFpsPointerLock();
           setBrawlHud(
             buildBrawlHudSnapshot(session, s3d.camRig.walkPos.x, s3d.camRig.walkPos.z),
           );
@@ -1158,7 +1193,10 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           brawlRef.current = null;
           brawlBlockingRef.current = false;
           billiardAudio.stopBrawlMusic();
-          exitBrawlPointerLock();
+          // Keep pointer locked smoothly when returning right to Walk 3D; unlock only for Victory Modal!
+          if (m.brawlPrePhase === 'gameOver') {
+            exitFpsPointerLock();
+          }
           setBrawlHud(null);
           const cueAfter = balls.find((b) => b.id === 0);
           if (cueAfter && !cueAfter.pocketed) {
@@ -1170,7 +1208,6 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         brawlRef.current = null;
         brawlBlockingRef.current = false;
         billiardAudio.stopBrawlMusic();
-        exitBrawlPointerLock();
         setBrawlHud(null);
       }
 
@@ -1376,7 +1413,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
 
     // 0. BAR BRAWL 360° Look (Pointer Lock handles free mouse look via document mousemove; drag works as fallback!)
     if (matchRef.current.phase === 'brawling') {
-      if (brawlPointerLockedRef.current) return;
+      if (fpsPointerLockedRef.current) return;
       if (isWalkLookingRef.current && lastClientPosRef.current) {
         const dx = e.clientX - lastClientPosRef.current.x;
         const dy = e.clientY - lastClientPosRef.current.y;
@@ -1396,6 +1433,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       }
       return;
     }
+
+    // When FPS mouse-locked in Walk 3D, document mousemove handles 360° look directly!
+    if (fpsPointerLockedRef.current && cameraMode === 'walk') return;
 
     // 1. WALK LOOK (works anytime in Walk 3D — including mid-shot while balls roll AND during Move Cue Ball!)
     if (isWalkLookingRef.current && lastClientPosRef.current) {
@@ -1494,9 +1534,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     //    Chromium cancels requestPointerLock if pointer capture is set on the same pointerdown event!)
     if (matchRef.current.phase === 'brawling' && brawlRef.current) {
       const brawl = brawlRef.current;
-      const wasLocked = brawlPointerLockedRef.current;
+      const wasLocked = fpsPointerLockedRef.current;
       if (!wasLocked) {
-        requestBrawlPointerLock();
+        requestFpsPointerLock();
       }
       if (e.button === 2) {
         brawlBlockingRef.current = true;
@@ -1605,13 +1645,16 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       }
     }
 
-    // 4. Camera Look (WALK — also works freely during shots!) or Smooth Cue Aim (AIM / TOP)
-    e.currentTarget.setPointerCapture(e.pointerId);
+    // 4. Camera Look (WALK: always lock mouse into FPS 360° look — never setPointerCapture!) or Smooth Cue Aim (AIM)
     lastClientPosRef.current = { x: e.clientX, y: e.clientY };
 
     if (cameraMode === 'walk') {
-      isWalkLookingRef.current = true;
+      if (!fpsPointerLockedRef.current) {
+        requestFpsPointerLock();
+        isWalkLookingRef.current = true;
+      }
     } else if (isHumanTurn) {
+      e.currentTarget.setPointerCapture(e.pointerId);
       isAimDraggingRef.current = true;
       aimDragMovedRef.current = false;
       lastSlatePosRef.current = getSlateHit(e.clientX, e.clientY);
@@ -1792,10 +1835,23 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         <canvas
           ref={canvasRef}
           className={`pool-canvas-3d ${placingCueMode || hoveringMovableCue ? 'is-bih' : ''}`}
-          onClick={() => {
-            if (matchRef.current.phase === 'brawling' && !brawlPointerLockedRef.current) {
-              requestBrawlPointerLock();
+          onClick={(e) => {
+            if (fpsPointerLockedRef.current || !shouldUseFpsPointerLock()) return;
+            // Don't hijack direct cue ball drag click on Break / Ball-in-Hand!
+            if (
+              matchRef.current.phase !== 'brawling' &&
+              canMoveCueBall &&
+              scene3dRef.current &&
+              canvasRef.current &&
+              scene3dRef.current.hitsCueBall(
+                e.clientX,
+                e.clientY,
+                canvasRef.current.getBoundingClientRect(),
+              )
+            ) {
+              return;
             }
+            requestFpsPointerLock();
           }}
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
@@ -1805,8 +1861,13 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           onContextMenu={(e) => e.preventDefault()}
         />
 
+        {/* Subtle 5px FPS center reticle dot when mouse-locked in Walk 3D */}
+        {fpsPointerLocked && match.phase !== 'brawling' && cameraMode === 'walk' && (
+          <div className="walk-fps-reticle" aria-hidden="true" />
+        )}
+
         {/* Active 3D Bar Brawl Arcade HUD Overlay */}
-        {brawlHud && <BrawlHudOverlay hud={brawlHud} pointerLocked={brawlPointerLocked} />}
+        {brawlHud && <BrawlHudOverlay hud={brawlHud} pointerLocked={fpsPointerLocked} />}
 
         {/* Bottom Floating Stance Reach & Limit HUD (hidden during active Bar Brawl!) */}
         {match.phase !== 'brawling' && (
@@ -1820,7 +1881,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               <div className="stance-hud-pill is-aim">
                 <Footprints size={14} />
                 <span>
-                  Watching Shot · <kbd>WASD</kbd> Walk · <kbd>Drag</kbd> Look 360°
+                  Watching Shot · <kbd>WASD</kbd> Walk ·{' '}
+                  {fpsPointerLocked ? 'Mouse Look 360°' : 'Click View to Lock Mouse'}
                 </span>
               </div>
             ) : canMoveCueBall && placingCueMode ? (
@@ -1904,7 +1966,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
                 type="button"
                 className="provoke-brawl-pill"
                 onClick={() => {
-                  requestBrawlPointerLock();
+                  requestFpsPointerLock();
                   onProvokeBrawl();
                 }}
                 title="Talk trash to spark a 3D Bar Brawl right now [T]"

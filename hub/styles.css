@@ -610,26 +610,31 @@ kbd {
 
 .show-bar-pill {
   position: fixed;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
   z-index: 30;
-  height: 22px;
-  padding: 0 14px;
+  padding: 12px 5px;
   border: 1px solid rgba(255, 255, 255, 0.18);
-  border-top: none;
-  border-radius: 0 0 10px 10px;
-  background: rgba(8, 11, 18, 0.85);
+  border-left: none;
+  border-radius: 0 10px 10px 0;
+  background: rgba(8, 11, 18, 0.78);
   backdrop-filter: blur(10px);
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
   font-family: var(--font-display);
   font-size: 0.68rem;
   font-weight: 700;
+  letter-spacing: 0.08em;
   color: #cbd5e1;
-  transition: background 0.15s, color 0.15s;
+  opacity: 0.72;
+  transition: background 0.15s, color 0.15s, opacity 0.15s, padding 0.15s;
 }
 
 .show-bar-pill:hover {
-  background: rgba(16, 185, 129, 0.9);
+  opacity: 1;
+  padding: 14px 7px;
+  background: rgba(16, 185, 129, 0.92);
   color: #fff;
 }
 

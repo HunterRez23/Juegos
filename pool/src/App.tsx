@@ -575,6 +575,7 @@ export const App: React.FC = () => {
             aimGuideLevel={aimGuideLevel}
             rackVersion={rackVersion}
             cameraMode={cameraMode}
+            setupOpen={showSetup}
             aimAngleRef={sharedAimAngleRef}
             telemetryRef={sharedTelemetryRef}
             shotLegalTargetsRef={sharedShotLegalTargetsRef}
@@ -594,8 +595,9 @@ export const App: React.FC = () => {
           <div className="controls-strip stage-controls-float">
             {cameraMode === 'walk' ? (
               <span>
-                <kbd>WASD</kbd> Walk · <kbd>Shift</kbd> Run · <kbd>C</kbd> Crouch · <kbd>Drag</kbd> Look ·{' '}
-                <kbd>F</kbd> Aim · <kbd>V</kbd> 2D{match.barVibe !== 'chill' ? ' · [T] Provoke' : ''}
+                <kbd>Mouse</kbd> Look · <kbd>WASD</kbd> Walk · <kbd>Shift</kbd> Run · <kbd>C</kbd> Crouch ·{' '}
+                <kbd>F</kbd>/<kbd>R-Click</kbd> Aim · <kbd>V</kbd> 2D · <kbd>Esc</kbd> Cursor
+                {match.barVibe !== 'chill' ? ' · [T] Provoke' : ''}
               </span>
             ) : cameraMode === 'aim' ? (
               <span>
