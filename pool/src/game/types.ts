@@ -4,6 +4,18 @@ export type AiDifficulty = 'club' | 'hustler' | 'pro';
 export type AimGuideLevel = 'full' | 'short' | 'none';
 export type TableThemeId = 'emerald' | 'tourBlue' | 'burgundy' | 'obsidian';
 export type BallGroup = 'solids' | 'stripes' | null;
+export type BarVibe = 'chill' | 'classic' | 'rowdy';
+export type BrawlTriggerKind = 'midgame' | 'endgame' | 'provoke';
+export type BrawlWeaponKind = 'fists' | 'cue' | 'stool' | 'bottle' | 'chalk';
+
+export interface BrawlResultSummary {
+  won: boolean;
+  trigger: BrawlTriggerKind;
+  headline: string;
+  subtext: string;
+  knockouts: number;
+  counters: number;
+}
 
 export interface Vec2 {
   x: number;
@@ -132,6 +144,7 @@ export interface PoolMatchState {
   variant: PoolVariant;
   mode: PlayMode;
   aiDifficulty: AiDifficulty;
+  barVibe: BarVibe;
   currentPlayer: 1 | 2;
   playerNames: [string, string];
   groups: [BallGroup, BallGroup]; // index 0 = P1, index 1 = P2
@@ -139,12 +152,19 @@ export interface PoolMatchState {
   ballInHand: boolean;
   behindHeadString: boolean;
   calledPocketId: number | null;
-  phase: 'aiming' | 'shooting' | 'aiThinking' | 'aiStroking' | 'gameOver';
+  phase: 'aiming' | 'shooting' | 'aiThinking' | 'aiStroking' | 'brawling' | 'gameOver';
   winner: 1 | 2 | null;
   winReason: string | null;
   statusBanner: string;
   statusTone: 'neutral' | 'good' | 'foul' | 'win';
   shotCount: number;
+  hotStreak: number;
+  lastBrawlShotCount: number;
+  brawlTrigger: BrawlTriggerKind | null;
+  brawlPrePhase: 'aiming' | 'gameOver' | null;
+  brawlLastResult: BrawlResultSummary | null;
+  brawlWins: number;
+  brawlLosses: number;
   p1Wins: number;
   p2Wins: number;
 }

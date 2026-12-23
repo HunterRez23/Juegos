@@ -1,8 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Crosshair, Footprints, Move } from 'lucide-react';
+import { AlertCircle, Crosshair, Footprints, Move, Swords } from 'lucide-react';
 import { AiShotPlan, computeAiShot } from '../game/ai';
 import { computeAimPrediction } from '../game/aiming';
 import { billiardAudio } from '../game/audio';
+import {
+  BrawlEvent,
+  BrawlHudSnapshot,
+  BrawlSessionState,
+  buildBrawlHudSnapshot,
+  createBrawlSession,
+  grabNearbyBrawlWeapon,
+  rollBarBrawlTrigger,
+  stepBrawlSimulation,
+  triggerPlayerBrawlAction,
+} from '../game/brawl';
+import { BrawlHudOverlay } from './BrawlHudOverlay';
 import {
   areBallsMoving,
   createEmptyShotTelemetry,
@@ -35,6 +47,7 @@ import {
 import {
   AimGuideLevel,
   BallState,
+  BrawlResultSummary,
   CueSpin,
   PoolMatchState,
   ShotTelemetry,
@@ -59,6 +72,8 @@ interface PoolScene3DCanvasProps {
   onSyncBallsUi: (balls: BallState[]) => void;
   onMatchUpdate: (updater: (prev: PoolMatchState) => PoolMatchState) => void;
   onResetSpin: () => void;
+  onProvokeBrawl: () => void;
+  onFinishBrawl: (result: BrawlResultSummary) => void;
 }
 
 interface PendingStroke {
@@ -96,6 +111,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   onSyncBallsUi,
   onMatchUpdate,
   onResetSpin,
+  onProvokeBrawl,
+  onFinishBrawl,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -195,6 +212,57 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   // Post-shot camera transition guard so rising into Full-Table Walk isn't overwritten by faceCueBallInWalk
   const suppressAimToWalkFaceCueRef = useRef(false);
 
+  // Active 3D Bar Brawl state & zero-churn HUD snapshot
+  const brawlRef = useRef<BrawlSessionState | null>(null);
+  const [brawlHud, setBrawlHud] = useState<BrawlHudSnapshot | null>(null);
+  const brawlBlockingRef = useRef(false);
+  const brawlLeftDownPosRef = useRef<Vec2 | null>(null);
+  const brawlLeftDraggedRef = useRef(false);
+  const lastBrawlHudSyncRef = useRef(0);
+
+  const handleBrawlEvents = useCallback((events: BrawlEvent[], s3d: PoolScene3D) => {
+    if (events.length === 0) return;
+    s3d.spawnBrawlEvents(events);
+    for (const ev of events) {
+      if (ev.type === 'start' || ev.type === 'bouncerEnd') billiardAudio.playBrawlBell();
+      else if (ev.type === 'punch') billiardAudio.playPunch(false);
+      else if (ev.type === 'heavy' || ev.type === 'counterHit' || ev.type === 'ko') {
+        billiardAudio.playPunch(true);
+        s3d.triggerImpactShake(ev.type === 'ko' || ev.type === 'counterHit' ? 1.0 : 0.72);
+      } else if (ev.type === 'whoosh' || ev.type === 'duck') billiardAudio.playWhoosh();
+      else if (ev.type === 'glassShatter') {
+        billiardAudio.playGlassShatter();
+        s3d.triggerImpactShake(0.65);
+      } else if (ev.type === 'woodSnap') {
+        billiardAudio.playWoodSnap();
+        s3d.triggerImpactShake(0.7);
+      } else if (ev.type === 'block') billiardAudio.playParry(false);
+      else if (ev.type === 'parry') {
+        billiardAudio.playParry(true);
+        s3d.triggerImpactShake(0.55);
+      } else if (ev.type === 'chalkPoof') billiardAudio.playChalkPoof();
+      else if (ev.type === 'pickup') billiardAudio.playCueStrike(0.5);
+    }
+  }, []);
+
+  const snapFaceNearestBrawlEnemy = useCallback((brawl: BrawlSessionState, s3d: PoolScene3D) => {
+    const px = s3d.camRig.walkPos.x;
+    const pz = s3d.camRig.walkPos.z;
+    let best: { x: number; z: number } | null = null;
+    let bestD = Infinity;
+    for (const e of brawl.enemies) {
+      if (e.action === 'knockedDown') continue;
+      const d = Math.hypot(e.x - px, e.z - pz);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    if (best) {
+      s3d.faceWorldPointInWalk(best.x, best.z);
+    }
+  }, []);
+
   // AI shot animation timer
   const aiTimerRef = useRef(0);
 
@@ -245,8 +313,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
 
     const cueBall = ballsRef.current.find((b) => b.id === 0);
     if (prevMode === 'walk' && cameraMode === 'aim') {
-      if (matchRef.current.phase === 'shooting') {
-        // Stay in free Walk 3D while balls are rolling so you can watch the full table & move freely!
+      if (matchRef.current.phase === 'shooting' || matchRef.current.phase === 'brawling') {
+        // Stay in free Walk 3D while balls are rolling or during a Bar Brawl!
         onCameraModeChange('walk');
         return;
       }
@@ -333,6 +401,10 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     setPlacingCueMode(false);
     setHoveringMovableCue(false);
     suppressAimToWalkFaceCueRef.current = false;
+    brawlRef.current = null;
+    brawlBlockingRef.current = false;
+    setBrawlHud(null);
+    billiardAudio.stopBrawlMusic();
     bihPreviewRef.current = { x: HEAD_STRING_X - 20, y: PLAY_H / 2 };
     setPowerUi(0);
     scene3dRef.current?.resetBallOrientations(ballsRef.current);
@@ -378,6 +450,55 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
 
       const code = e.code;
       keysHeldRef.current.add(code);
+
+      // Bar Brawl combat hotkeys: Space (Heavy/Throw), E (Grab Weapon), Q (Snap Face Rival)
+      if (matchRef.current.phase === 'brawling' && brawlRef.current && scene3dRef.current) {
+        const brawl = brawlRef.current;
+        const s3d = scene3dRef.current;
+        if (code === 'Space') {
+          e.preventDefault();
+          if (!e.repeat) {
+            const fwd = s3d.getWalkForward3D();
+            const evs = triggerPlayerBrawlAction({
+              brawl,
+              action: 'heavy',
+              playerX: s3d.camRig.walkPos.x,
+              playerY: s3d.camRig.walkPos.y,
+              playerZ: s3d.camRig.walkPos.z,
+              lookDirX: fwd.x,
+              lookDirY: fwd.y,
+              lookDirZ: fwd.z,
+            });
+            handleBrawlEvents(evs, s3d);
+          }
+          return;
+        }
+        if (code === 'KeyE' && !e.repeat) {
+          const ev = grabNearbyBrawlWeapon(brawl, s3d.camRig.walkPos.x, s3d.camRig.walkPos.z);
+          if (ev) handleBrawlEvents([ev], s3d);
+          return;
+        }
+        if (code === 'KeyQ' && !e.repeat) {
+          snapFaceNearestBrawlEnemy(brawl, s3d);
+          return;
+        }
+        return;
+      }
+
+      // Provoke / Trash Talk hotkey [T] in Walk 3D to spark a bar fight anytime!
+      if (code === 'KeyT' && !e.repeat) {
+        const m = matchRef.current;
+        if (
+          m.phase === 'aiming' &&
+          m.barVibe !== 'chill' &&
+          cameraModeRef.current === 'walk' &&
+          !pendingStrokeRef.current &&
+          (m.mode !== 'ai' || m.currentPlayer === 1)
+        ) {
+          onProvokeBrawl();
+          return;
+        }
+      }
 
       if (code === 'Space') {
         e.preventDefault();
@@ -434,6 +555,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       isAimDraggingRef.current = false;
       isDraggingCueRef.current = false;
       isPullingRef.current = false;
+      brawlBlockingRef.current = false;
+      brawlLeftDownPosRef.current = null;
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -444,7 +567,14 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [beginCueStroke, onCameraModeChange, setPowerUi]);
+  }, [
+    beginCueStroke,
+    handleBrawlEvents,
+    onCameraModeChange,
+    onProvokeBrawl,
+    setPowerUi,
+    snapFaceNearestBrawlEnemy,
+  ]);
 
   // Trigger AI shot planning cleanly on AI's turn
   useEffect(() => {
@@ -535,7 +665,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       const fineShift = keys.has('ShiftLeft') || keys.has('ShiftRight');
 
       // 1. Process Continuous Keyboard Movement / Aiming per Camera Mode
-      if (mode === 'walk') {
+      if (mode === 'walk' || m.phase === 'brawling') {
         const fwd =
           (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
           (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
@@ -548,8 +678,10 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         }
         s3d.moveWalkPlayer(fwd, strafe, crouch, rawDt);
 
-        if (keys.has('KeyQ')) s3d.camRig.walkYaw += 1.65 * rawDt;
-        if (keys.has('KeyE')) s3d.camRig.walkYaw -= 1.65 * rawDt;
+        if (m.phase !== 'brawling') {
+          if (keys.has('KeyQ')) s3d.camRig.walkYaw += 1.65 * rawDt;
+          if (keys.has('KeyE')) s3d.camRig.walkYaw -= 1.65 * rawDt;
+        }
       } else if (
         mode === 'aim' &&
         m.phase === 'aiming' &&
@@ -739,18 +871,45 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               s3d.faceCueBallInWalk(cue);
               onCameraModeChange('walk');
             }
+
+            const nextStreak =
+              tel.pocketedIds.length > 0 && !tel.cueBallScratched ? m.hotStreak + 1 : 0;
+            const brawlSpark = rollBarBrawlTrigger({
+              barVibe: m.barVibe,
+              isGameOver: false,
+              playerWonMatch: false,
+              isBreakShot: m.isBreakShot,
+              foul: tel.cueBallScratched,
+              pocketedCount: tel.pocketedIds.length,
+              hotStreak: nextStreak,
+              shotCount: m.shotCount,
+              lastBrawlShotCount: m.lastBrawlShotCount,
+            });
+
             onMatchUpdate((prev) => ({
               ...prev,
               isBreakShot: false,
               ballInHand: tel.cueBallScratched,
               behindHeadString: false,
-              phase: 'aiming',
-              statusBanner: tel.cueBallScratched
+              hotStreak: nextStreak,
+              phase: brawlSpark ? 'brawling' : 'aiming',
+              brawlTrigger: brawlSpark,
+              brawlPrePhase: brawlSpark ? 'aiming' : null,
+              lastBrawlShotCount: brawlSpark ? prev.shotCount : prev.lastBrawlShotCount,
+              statusBanner: brawlSpark
+                ? 'BAR BRAWL! Square up around the pool table!'
+                : tel.cueBallScratched
                 ? 'Scratch — drag cue ball anywhere & let go, or press F to aim'
                 : tel.pocketedIds.length > 0
                 ? `Pocketed #${tel.pocketedIds.join(', #')} · Walk to your next angle (WASD) & press F`
                 : 'Practice Mode · Walk around (WASD) to line up your body & press F to aim',
-              statusTone: tel.cueBallScratched ? 'foul' : tel.pocketedIds.length > 0 ? 'good' : 'neutral',
+              statusTone: brawlSpark
+                ? 'foul'
+                : tel.cueBallScratched
+                ? 'foul'
+                : tel.pocketedIds.length > 0
+                ? 'good'
+                : 'neutral',
             }));
           } else {
             const outcome = evaluateTurnOutcome({
@@ -808,6 +967,22 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               onCameraModeChange('walk');
             }
 
+            const nextStreak =
+              !outcome.foul && tel.pocketedIds.length > 0 && outcome.keepTurn
+                ? m.hotStreak + 1
+                : 0;
+            const brawlSpark = rollBarBrawlTrigger({
+              barVibe: m.barVibe,
+              isGameOver: outcome.winner !== null,
+              playerWonMatch: outcome.winner === 1,
+              isBreakShot: m.isBreakShot,
+              foul: outcome.foul,
+              pocketedCount: tel.pocketedIds.length,
+              hotStreak: nextStreak,
+              shotCount: m.shotCount,
+              lastBrawlShotCount: m.lastBrawlShotCount,
+            });
+
             onMatchUpdate((prev) => ({
               ...prev,
               currentPlayer: outcome.nextPlayer,
@@ -816,11 +991,18 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               ballInHand: outcome.winner ? false : outcome.ballInHand,
               behindHeadString: outcome.behindHeadString,
               calledPocketId: null,
-              phase: outcome.winner ? 'gameOver' : 'aiming',
+              hotStreak: nextStreak,
+              phase: brawlSpark ? 'brawling' : outcome.winner ? 'gameOver' : 'aiming',
+              brawlTrigger: brawlSpark,
+              brawlPrePhase: brawlSpark ? (outcome.winner ? 'gameOver' : 'aiming') : null,
+              lastBrawlShotCount: brawlSpark ? prev.shotCount : prev.lastBrawlShotCount,
+              brawlLastResult: outcome.winner && !brawlSpark ? null : prev.brawlLastResult,
               winner: outcome.winner,
               winReason: outcome.winReason,
-              statusBanner: outcome.headline,
-              statusTone: outcome.winner
+              statusBanner: brawlSpark ? 'BAR BRAWL! Square up around the table!' : outcome.headline,
+              statusTone: brawlSpark
+                ? 'foul'
+                : outcome.winner
                 ? 'win'
                 : outcome.foul
                 ? 'foul'
@@ -834,6 +1016,72 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         }
       } else {
         accum = 0;
+      }
+
+      // 4b. Active 3D Bar Brawl Minigame Step (pool balls stay 100% untouched on the felt!)
+      if (m.phase === 'brawling') {
+        if (!brawlRef.current) {
+          s3d.camRig.mode = 'walk';
+          const session = createBrawlSession({
+            trigger: m.brawlTrigger ?? 'midgame',
+            vibe: m.barVibe,
+            opponentName: m.playerNames[1],
+            playerX: s3d.camRig.walkPos.x,
+            playerZ: s3d.camRig.walkPos.z,
+          });
+          brawlRef.current = session;
+          brawlBlockingRef.current = false;
+          if (session.enemies.length > 0) {
+            s3d.faceWorldPointInWalk(session.enemies[0].x, session.enemies[0].z);
+          }
+          handleBrawlEvents([{ type: 'start' }], s3d);
+          billiardAudio.startBrawlMusic();
+          setBrawlHud(
+            buildBrawlHudSnapshot(session, s3d.camRig.walkPos.x, s3d.camRig.walkPos.z),
+          );
+        }
+
+        const brawl = brawlRef.current;
+        const duckHeld = keys.has('KeyC') || fineShift;
+        const stepRes = stepBrawlSimulation({
+          brawl,
+          rawDt,
+          playerX: s3d.camRig.walkPos.x,
+          playerY: s3d.camRig.walkPos.y,
+          playerZ: s3d.camRig.walkPos.z,
+          playerYaw: s3d.camRig.walkYaw,
+          blocking: brawlBlockingRef.current,
+          ducking: duckHeld,
+        });
+
+        if (stepRes.events.length > 0) {
+          handleBrawlEvents(stepRes.events, s3d);
+        }
+
+        if (now - lastBrawlHudSyncRef.current > 55 || brawl.finished) {
+          lastBrawlHudSyncRef.current = now;
+          setBrawlHud(
+            buildBrawlHudSnapshot(brawl, s3d.camRig.walkPos.x, s3d.camRig.walkPos.z),
+          );
+        }
+
+        if (stepRes.readyToExit && brawl.result) {
+          const finalResult = brawl.result;
+          brawlRef.current = null;
+          brawlBlockingRef.current = false;
+          billiardAudio.stopBrawlMusic();
+          setBrawlHud(null);
+          const cueAfter = balls.find((b) => b.id === 0);
+          if (cueAfter && !cueAfter.pocketed) {
+            s3d.faceCueBallInWalk(cueAfter);
+          }
+          onFinishBrawl(finalResult);
+        }
+      } else if (brawlRef.current) {
+        brawlRef.current = null;
+        brawlBlockingRef.current = false;
+        billiardAudio.stopBrawlMusic();
+        setBrawlHud(null);
       }
 
       // 5. Render 3D Scene Frame
@@ -987,6 +1235,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           calledPocketId: m.calledPocketId,
           showPocketCallPrompt: onEightNow && m.calledPocketId === null,
         },
+        brawl: brawlRef.current,
         isShooting: m.phase === 'shooting',
         dt: rawDt,
         timeSec: now / 1000,
@@ -998,11 +1247,23 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     rafId = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(rafId);
+      billiardAudio.stopBrawlMusic();
       ro.disconnect();
       s3d.dispose();
       scene3dRef.current = null;
     };
-  }, [ballsRef, beginCueStroke, onMatchUpdate, onResetSpin, onSyncBallsUi, setPowerUi, themeId]);
+  }, [
+    ballsRef,
+    beginCueStroke,
+    handleBrawlEvents,
+    onCameraModeChange,
+    onFinishBrawl,
+    onMatchUpdate,
+    onResetSpin,
+    onSyncBallsUi,
+    setPowerUi,
+    themeId,
+  ]);
 
   const isHumanTurn =
     match.phase === 'aiming' &&
@@ -1022,6 +1283,28 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     const s3d = scene3dRef.current;
     if (!s3d) return;
     hoverClientPosRef.current = { x: e.clientX, y: e.clientY };
+
+    // 0. BAR BRAWL 360° Look Drag
+    if (matchRef.current.phase === 'brawling') {
+      if (isWalkLookingRef.current && lastClientPosRef.current) {
+        const dx = e.clientX - lastClientPosRef.current.x;
+        const dy = e.clientY - lastClientPosRef.current.y;
+        if (brawlLeftDownPosRef.current) {
+          const moved = Math.hypot(
+            e.clientX - brawlLeftDownPosRef.current.x,
+            e.clientY - brawlLeftDownPosRef.current.y,
+          );
+          if (moved >= 8) brawlLeftDraggedRef.current = true;
+        }
+        s3d.camRig.walkYaw -= dx * 0.0052;
+        s3d.camRig.walkPitch = Math.max(
+          -0.65,
+          Math.min(0.42, s3d.camRig.walkPitch - dy * 0.0038),
+        );
+        lastClientPosRef.current = { x: e.clientX, y: e.clientY };
+      }
+      return;
+    }
 
     // 1. WALK LOOK (works anytime in Walk 3D — including mid-shot while balls roll AND during Move Cue Ball!)
     if (isWalkLookingRef.current && lastClientPosRef.current) {
@@ -1116,6 +1399,41 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     if (!s3d || !canvas) return;
     const rect = canvas.getBoundingClientRect();
 
+    // 0. BAR BRAWL Controls: Right-Click = Block/Parry, Left-Click = Punch/Swing (or tap to throw) + Drag Look!
+    if (matchRef.current.phase === 'brawling' && brawlRef.current) {
+      const brawl = brawlRef.current;
+      if (e.button === 2) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        brawlBlockingRef.current = true;
+        return;
+      }
+      if (e.button === 0) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        isWalkLookingRef.current = true;
+        lastClientPosRef.current = { x: e.clientX, y: e.clientY };
+        brawlLeftDownPosRef.current = { x: e.clientX, y: e.clientY };
+        brawlLeftDraggedRef.current = false;
+
+        // Instant zero-latency strike for melee (bare fists, pool cue, bar stool)!
+        // For throwables (bottle, chalk), throw cleanly on quick tap in pointerUp so drag-look won't waste them!
+        if (brawl.playerWeapon !== 'bottle' && brawl.playerWeapon !== 'chalk') {
+          const fwd = s3d.getWalkForward3D();
+          const evs = triggerPlayerBrawlAction({
+            brawl,
+            action: 'primary',
+            playerX: s3d.camRig.walkPos.x,
+            playerY: s3d.camRig.walkPos.y,
+            playerZ: s3d.camRig.walkPos.z,
+            lookDirX: fwd.x,
+            lookDirY: fwd.y,
+            lookDirZ: fwd.z,
+          });
+          handleBrawlEvents(evs, s3d);
+        }
+      }
+      return;
+    }
+
     // Right-Click during optional Move Cue Ball toggle -> look 360° freely around the table!
     if (e.button === 2) {
       if (canMoveCueBall && placingCueMode) {
@@ -1205,6 +1523,41 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (matchRef.current.phase === 'brawling') {
+      if (e.button === 2) {
+        brawlBlockingRef.current = false;
+        return;
+      }
+      if (isWalkLookingRef.current) {
+        isWalkLookingRef.current = false;
+        lastClientPosRef.current = null;
+        const brawl = brawlRef.current;
+        const s3d = scene3dRef.current;
+        if (
+          brawl &&
+          s3d &&
+          !brawlLeftDraggedRef.current &&
+          (brawl.playerWeapon === 'bottle' || brawl.playerWeapon === 'chalk')
+        ) {
+          const fwd = s3d.getWalkForward3D();
+          const evs = triggerPlayerBrawlAction({
+            brawl,
+            action: 'primary',
+            playerX: s3d.camRig.walkPos.x,
+            playerY: s3d.camRig.walkPos.y,
+            playerZ: s3d.camRig.walkPos.z,
+            lookDirX: fwd.x,
+            lookDirY: fwd.y,
+            lookDirZ: fwd.z,
+          });
+          handleBrawlEvents(evs, s3d);
+        }
+        brawlLeftDownPosRef.current = null;
+        brawlLeftDraggedRef.current = false;
+      }
+      return;
+    }
+
     if (isDraggingCueRef.current) {
       isDraggingCueRef.current = false;
       const cue = ballsRef.current.find((b) => b.id === 0);
@@ -1351,115 +1704,136 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           onContextMenu={(e) => e.preventDefault()}
         />
 
-        {/* Bottom Floating Stance Reach & Limit HUD (never blocks any pocket!) */}
-        <div className="camera-dock-floating">
-          {reachToast ? (
-            <div className="stance-hud-pill is-warn" role="status">
-              <AlertCircle size={14} />
-              <span>{reachToast}</span>
-            </div>
-          ) : match.phase === 'shooting' && cameraMode === 'walk' ? (
-            <div className="stance-hud-pill is-aim">
-              <Footprints size={14} />
-              <span>
-                Watching Shot · <kbd>WASD</kbd> Walk · <kbd>Drag</kbd> Look 360°
-              </span>
-            </div>
-          ) : canMoveCueBall && placingCueMode ? (
-            <div className="stance-hud-pill is-aim">
-              <Move size={14} />
-              <span>
-                Place Cue Ball · <kbd>Drag</kbd> Look 360° · <kbd>WASD</kbd> Walk · <strong>Click Felt</strong> to Drop ·{' '}
-                <kbd>V</kbd> 2D
-              </span>
-            </div>
-          ) : isHumanTurn && !placingCueMode && cameraMode === 'walk' ? (
-            walkReachInfo.atTable ? (
-              <button
-                type="button"
-                className="stance-hud-pill is-ready"
-                onClick={() => onCameraModeChange('aim')}
-                title="Plant your feet at this rail and drop into your shooting stance [F]"
-              >
-                <Crosshair size={14} />
-                <span>
-                  {match.ballInHand
-                    ? 'Ball-in-Hand · Drag Cue Ball to Move, or Press F to Aim'
-                    : walkReachInfo.isBridge
-                    ? 'Bridge Reach Ready · Press F or Right-Click to Aim'
-                    : 'Rail Stance Ready · Press F or Right-Click to Aim'}
-                </span>
-              </button>
-            ) : (
-              <div className="stance-hud-pill is-far">
+        {/* Active 3D Bar Brawl Arcade HUD Overlay */}
+        {brawlHud && <BrawlHudOverlay hud={brawlHud} />}
+
+        {/* Bottom Floating Stance Reach & Limit HUD (hidden during active Bar Brawl!) */}
+        {match.phase !== 'brawling' && (
+          <div className="camera-dock-floating">
+            {reachToast ? (
+              <div className="stance-hud-pill is-warn" role="status">
+                <AlertCircle size={14} />
+                <span>{reachToast}</span>
+              </div>
+            ) : match.phase === 'shooting' && cameraMode === 'walk' ? (
+              <div className="stance-hud-pill is-aim">
                 <Footprints size={14} />
                 <span>
-                  {match.ballInHand
-                    ? `Ball-in-Hand · Walk up to table (WASD) · ${walkReachInfo.railDistM.toFixed(1)}m from rail`
-                    : `Walk up to the table rail (WASD) · ${walkReachInfo.railDistM.toFixed(1)}m from rail`}
+                  Watching Shot · <kbd>WASD</kbd> Walk · <kbd>Drag</kbd> Look 360°
                 </span>
               </div>
-            )
-          ) : isHumanTurn && !placingCueMode && cameraMode === 'aim' ? (
-            <div className={`stance-hud-pill ${aimStanceUi.atLimit ? 'is-warn' : 'is-aim'}`}>
-              <Crosshair size={14} />
-              {aimStanceUi.atLimit ? (
+            ) : canMoveCueBall && placingCueMode ? (
+              <div className="stance-hud-pill is-aim">
+                <Move size={14} />
                 <span>
-                  Stance limit (±{aimStanceUi.maxDeg}°) · Press <kbd>F</kbd> to stand up &amp; walk around
+                  Place Cue Ball · <kbd>Drag</kbd> Look 360° · <kbd>WASD</kbd> Walk · <strong>Click Felt</strong> to Drop ·{' '}
+                  <kbd>V</kbd> 2D
                 </span>
+              </div>
+            ) : isHumanTurn && !placingCueMode && cameraMode === 'walk' ? (
+              walkReachInfo.atTable ? (
+                <button
+                  type="button"
+                  className="stance-hud-pill is-ready"
+                  onClick={() => onCameraModeChange('aim')}
+                  title="Plant your feet at this rail and drop into your shooting stance [F]"
+                >
+                  <Crosshair size={14} />
+                  <span>
+                    {match.ballInHand
+                      ? 'Ball-in-Hand · Drag Cue Ball to Move, or Press F to Aim'
+                      : walkReachInfo.isBridge
+                      ? 'Bridge Reach Ready · Press F or Right-Click to Aim'
+                      : 'Rail Stance Ready · Press F or Right-Click to Aim'}
+                  </span>
+                </button>
               ) : (
-                <span>
-                  {aimStanceUi.isBridge ? 'Bridge Reach' : 'Rail Stance'} · Pivot{' '}
-                  <strong className="mono">
-                    {aimStanceUi.degOffset > 0 ? `+${aimStanceUi.degOffset}°` : `${aimStanceUi.degOffset}°`}
-                  </strong>{' '}
-                  / ±{aimStanceUi.maxDeg}° · <kbd>F</kbd> Reposition
-                </span>
-              )}
-            </div>
-          ) : null}
+                <div className="stance-hud-pill is-far">
+                  <Footprints size={14} />
+                  <span>
+                    {match.ballInHand
+                      ? `Ball-in-Hand · Walk up to table (WASD) · ${walkReachInfo.railDistM.toFixed(1)}m from rail`
+                      : `Walk up to the table rail (WASD) · ${walkReachInfo.railDistM.toFixed(1)}m from rail`}
+                  </span>
+                </div>
+              )
+            ) : isHumanTurn && !placingCueMode && cameraMode === 'aim' ? (
+              <div className={`stance-hud-pill ${aimStanceUi.atLimit ? 'is-warn' : 'is-aim'}`}>
+                <Crosshair size={14} />
+                {aimStanceUi.atLimit ? (
+                  <span>
+                    Stance limit (±{aimStanceUi.maxDeg}°) · Press <kbd>F</kbd> to stand up &amp; walk around
+                  </span>
+                ) : (
+                  <span>
+                    {aimStanceUi.isBridge ? 'Bridge Reach' : 'Rail Stance'} · Pivot{' '}
+                    <strong className="mono">
+                      {aimStanceUi.degOffset > 0 ? `+${aimStanceUi.degOffset}°` : `${aimStanceUi.degOffset}°`}
+                    </strong>{' '}
+                    / ±{aimStanceUi.maxDeg}° · <kbd>F</kbd> Reposition
+                  </span>
+                )}
+              </div>
+            ) : null}
 
-          {canMoveCueBall && (
-            <button
-              type="button"
-              className={`move-cue-pill ${placingCueMode ? 'is-active' : ''}`}
-              onClick={() => {
-                setPlacingCueMode((prev) => {
-                  const next = !prev;
-                  if (next && cameraMode !== 'walk') onCameraModeChange('walk');
-                  return next;
-                });
-              }}
-              title={
-                match.isBreakShot || match.behindHeadString
-                  ? 'Reposition cue ball anywhere behind the break line (or drag the cue ball directly)'
-                  : 'Reposition cue ball anywhere on the table (or drag the cue ball directly)'
-              }
-            >
-              <Move size={14} />
-              <span>{placingCueMode ? 'Done Moving' : 'Move Cue Ball'}</span>
-            </button>
-          )}
-        </div>
-        {/* Floating Frosted-Glass Vertical SHOOT Power Bar inside Right Edge of 3D Stage */}
-        <div className="power-rail-col power-rail-3d-float">
-          <span className="power-rail-label">SHOOT</span>
-          <div
-            ref={powerBarRef}
-            className={`power-rail-track ${!powerBarInteractive ? 'is-disabled' : ''}`}
-            onPointerDown={handlePowerBarDown}
-            onPointerMove={handlePowerBarMove}
-            onPointerUp={handlePowerBarUp}
-            onPointerCancel={handlePowerBarUp}
-            title="Drag down & release to shoot (your aim stays locked!)"
-          >
-            <div ref={powerFillElRef} className="power-rail-fill" style={{ height: '0%' }} />
-            <div ref={powerKnobElRef} className="power-rail-knob" style={{ top: '0%' }} />
+            {canMoveCueBall && (
+              <button
+                type="button"
+                className={`move-cue-pill ${placingCueMode ? 'is-active' : ''}`}
+                onClick={() => {
+                  setPlacingCueMode((prev) => {
+                    const next = !prev;
+                    if (next && cameraMode !== 'walk') onCameraModeChange('walk');
+                    return next;
+                  });
+                }}
+                title={
+                  match.isBreakShot || match.behindHeadString
+                    ? 'Reposition cue ball anywhere behind the break line (or drag the cue ball directly)'
+                    : 'Reposition cue ball anywhere on the table (or drag the cue ball directly)'
+                }
+              >
+                <Move size={14} />
+                <span>{placingCueMode ? 'Done Moving' : 'Move Cue Ball'}</span>
+              </button>
+            )}
+
+            {isHumanTurn && !placingCueMode && match.barVibe !== 'chill' && cameraMode === 'walk' && (
+              <button
+                type="button"
+                className="provoke-brawl-pill"
+                onClick={onProvokeBrawl}
+                title="Talk trash to spark a 3D Bar Brawl right now [T]"
+              >
+                <Swords size={14} />
+                <span>Provoke</span>
+                <kbd>T</kbd>
+              </button>
+            )}
           </div>
-          <span ref={powerLabelElRef} className="power-rail-val mono">
-            0%
-          </span>
-        </div>
+        )}
+
+        {/* Floating Frosted-Glass Vertical SHOOT Power Bar inside Right Edge of 3D Stage (hidden during Brawl) */}
+        {match.phase !== 'brawling' && (
+          <div className="power-rail-col power-rail-3d-float">
+            <span className="power-rail-label">SHOOT</span>
+            <div
+              ref={powerBarRef}
+              className={`power-rail-track ${!powerBarInteractive ? 'is-disabled' : ''}`}
+              onPointerDown={handlePowerBarDown}
+              onPointerMove={handlePowerBarMove}
+              onPointerUp={handlePowerBarUp}
+              onPointerCancel={handlePowerBarUp}
+              title="Drag down & release to shoot (your aim stays locked!)"
+            >
+              <div ref={powerFillElRef} className="power-rail-fill" style={{ height: '0%' }} />
+              <div ref={powerKnobElRef} className="power-rail-knob" style={{ top: '0%' }} />
+            </div>
+            <span ref={powerLabelElRef} className="power-rail-val mono">
+              0%
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

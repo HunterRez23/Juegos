@@ -16,6 +16,8 @@ import {
   createWoodMaps,
   WoodPbrMaps,
 } from './ballTextures3d';
+import { BrawlEvent, BrawlSessionState } from './brawl';
+import { BrawlVisuals3D } from './brawlVisuals3d';
 import {
   BALL_R,
   CORNER_GAP,
@@ -172,11 +174,12 @@ export class PoolScene3D {
   private cachedStanceHalfArc = -1;
   private walkPreviewBeam!: THREE.Mesh;
 
-  // 3D Chalk particles, subtle break impact camera punch & smooth post-shot rise timer
+  // 3D Chalk particles, subtle break impact camera punch, smooth post-shot rise & Bar Brawl visuals
   private chalkParticles: ChalkParticle3D[] = [];
   private chalkGeo = new THREE.SphereGeometry(0.0048, 6, 6);
   private shakeStrength = 0;
   private shotStandBlend = 0;
+  private brawlVisuals!: BrawlVisuals3D;
 
   public readonly camRig: CameraRigState = {
     mode: 'walk',
@@ -219,6 +222,7 @@ export class PoolScene3D {
     this.buildBalls();
     this.buildCueStick();
     this.buildAimAndOverlays();
+    this.brawlVisuals = new BrawlVisuals3D(this.scene, this.camera);
   }
 
   public resize(width: number, height: number): void {
@@ -471,6 +475,28 @@ export class PoolScene3D {
 
   public cancelShotStandBlend(): void {
     this.shotStandBlend = 0;
+  }
+
+  public faceWorldPointInWalk(wx: number, wz: number): void {
+    const dx = wx - this.camRig.walkPos.x;
+    const dz = wz - this.camRig.walkPos.z;
+    if (Math.hypot(dx, dz) > 0.1) {
+      this.camRig.walkYaw = Math.atan2(-dx, -dz);
+      this.camRig.walkPitch = -0.06;
+    }
+  }
+
+  public getWalkForward3D(): THREE.Vector3 {
+    const rig = this.camRig;
+    return new THREE.Vector3(
+      -Math.sin(rig.walkYaw) * Math.cos(rig.walkPitch),
+      Math.sin(rig.walkPitch),
+      -Math.cos(rig.walkYaw) * Math.cos(rig.walkPitch),
+    ).normalize();
+  }
+
+  public spawnBrawlEvents(events: BrawlEvent[]): void {
+    this.brawlVisuals.spawnEvents(events);
   }
 
   public syncWalkBehindCue(cueBall: BallState, aimAngle: number): void {
@@ -2448,11 +2474,12 @@ export class PoolScene3D {
     balls: BallState[];
     cue: Cue3DVisualState;
     overlay: Overlay3DState;
+    brawl?: BrawlSessionState | null;
     isShooting: boolean;
     dt: number;
     timeSec: number;
   }): void {
-    const { balls, cue, overlay, isShooting, dt, timeSec } = params;
+    const { balls, cue, overlay, brawl = null, isShooting, dt, timeSec } = params;
 
     // 1. Update all 3D pool balls, contact AO shadows & 3D rolling + english quaternions
     const activeIds = new Set<number>();
@@ -2722,6 +2749,9 @@ export class PoolScene3D {
       }
     }
 
+    // 6b. Sync 3D Bar Brawl Fighters, Weapons, Projectiles & First-Person Hands!
+    this.brawlVisuals.sync(brawl, this.camRig.walkBobPhase, dt, timeSec);
+
     // 7. Smooth Cinematic 3D Camera + Micro Impact Shake
     this.updateCamera(cueBall, cue.angle, isShooting, dt);
 
@@ -2802,6 +2832,7 @@ export class PoolScene3D {
   }
 
   public dispose(): void {
+    this.brawlVisuals.dispose();
     this.envRenderTarget?.dispose();
     this.renderer.dispose();
   }

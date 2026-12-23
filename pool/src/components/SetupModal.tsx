@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Bot, Compass, Palette, Play, Sparkles, Users, X } from 'lucide-react';
+import { Bot, Compass, Flame, Palette, Play, Sparkles, Users, X } from 'lucide-react';
 import { TABLE_THEMES } from '../game/table';
 import {
   AiDifficulty,
   AimGuideLevel,
+  BarVibe,
   PlayMode,
   PoolVariant,
   TableThemeId,
@@ -16,6 +17,7 @@ interface SetupModalProps {
   aiDifficulty: AiDifficulty;
   themeId: TableThemeId;
   aimGuideLevel: AimGuideLevel;
+  barVibe: BarVibe;
   onClose: () => void;
   onApplyAndRack: (opts: {
     variant: PoolVariant;
@@ -23,9 +25,11 @@ interface SetupModalProps {
     aiDifficulty: AiDifficulty;
     themeId: TableThemeId;
     aimGuideLevel: AimGuideLevel;
+    barVibe: BarVibe;
   }) => void;
   onInstantThemeChange: (id: TableThemeId) => void;
   onInstantAimChange: (level: AimGuideLevel) => void;
+  onInstantBarVibeChange: (vibe: BarVibe) => void;
 }
 
 export const SetupModal: React.FC<SetupModalProps> = ({
@@ -35,16 +39,19 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   aiDifficulty: initialDiff,
   themeId: initialTheme,
   aimGuideLevel: initialAim,
+  barVibe: initialBarVibe,
   onClose,
   onApplyAndRack,
   onInstantThemeChange,
   onInstantAimChange,
+  onInstantBarVibeChange,
 }) => {
   const [variant, setVariant] = useState<PoolVariant>(initialVariant);
   const [mode, setMode] = useState<PlayMode>(initialMode);
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty>(initialDiff);
   const [themeId, setThemeId] = useState<TableThemeId>(initialTheme);
   const [aimGuideLevel, setAimGuideLevel] = useState<AimGuideLevel>(initialAim);
+  const [barVibe, setBarVibe] = useState<BarVibe>(initialBarVibe);
 
   if (!open) return null;
 
@@ -198,6 +205,33 @@ export const SetupModal: React.FC<SetupModalProps> = ({
             </div>
           </div>
 
+          {/* Bar Brawl Frequency / Atmosphere */}
+          <div className="setup-group">
+            <label className="group-label">
+              <Flame size={13} /> Bar Vibe (Random Brawls)
+            </label>
+            <div className="three-col-grid">
+              {([
+                ['chill', 'Chill', 'Fights Off'],
+                ['classic', 'Classic Pub', 'Rare Surprises'],
+                ['rowdy', 'Rowdy Night', 'Frequent Chaos'],
+              ] as [BarVibe, string, string][]).map(([vibe, title, sub]) => (
+                <button
+                  key={vibe}
+                  type="button"
+                  className={`seg-card seg-card-stack ${barVibe === vibe ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setBarVibe(vibe);
+                    onInstantBarVibeChange(vibe);
+                  }}
+                >
+                  <strong>{title}</strong>
+                  <span>{sub}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="modal-actions">
             <button type="button" className="btn-secondary" onClick={onClose}>
               Keep Current Rack
@@ -206,7 +240,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
               type="button"
               className="btn-primary"
               onClick={() =>
-                onApplyAndRack({ variant, mode, aiDifficulty, themeId, aimGuideLevel })
+                onApplyAndRack({ variant, mode, aiDifficulty, themeId, aimGuideLevel, barVibe })
               }
             >
               <Play size={16} fill="currentColor" />

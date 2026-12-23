@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { computeAiShot } from './ai';
 import { computeAimPrediction } from './aiming';
 import {
+  createBrawlSession,
+  grabNearbyBrawlWeapon,
+  resolveBrawlFloorPos,
+  rollBarBrawlTrigger,
+  stepBrawlSimulation,
+  triggerPlayerBrawlAction,
+} from './brawl';
+import {
   areBallsMoving,
   createEmptyShotTelemetry,
   createRack,
@@ -339,5 +347,154 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
       balls[1].vx * balls[1].vx +
       balls[1].vy * balls[1].vy;
     expect(eAfter).toBeLessThanOrEqual(eBefore);
+  });
+
+  it('triggers Bar Brawls cleanly by Bar Vibe, respects Chill off & cooldowns, and handles weapons + counters', () => {
+    // 1. Chill mode NEVER sparks fights
+    expect(
+      rollBarBrawlTrigger({
+        barVibe: 'chill',
+        isGameOver: true,
+        playerWonMatch: true,
+        isBreakShot: false,
+        foul: true,
+        pocketedCount: 3,
+        hotStreak: 4,
+        shotCount: 8,
+        lastBrawlShotCount: 0,
+        rng: () => 0.0,
+      }),
+    ).toBeNull();
+
+    // 2. Classic Pub sparks mid-game on tense moments & end-of-game sore loser, respecting cooldown
+    expect(
+      rollBarBrawlTrigger({
+        barVibe: 'classic',
+        isGameOver: false,
+        playerWonMatch: false,
+        isBreakShot: false,
+        foul: true,
+        pocketedCount: 0,
+        hotStreak: 0,
+        shotCount: 5,
+        lastBrawlShotCount: 3, // inside 4-shot cooldown
+        rng: () => 0.01,
+      }),
+    ).toBeNull();
+
+    expect(
+      rollBarBrawlTrigger({
+        barVibe: 'classic',
+        isGameOver: false,
+        playerWonMatch: false,
+        isBreakShot: false,
+        foul: false,
+        pocketedCount: 2,
+        hotStreak: 2,
+        shotCount: 6,
+        lastBrawlShotCount: 0,
+        rng: () => 0.1,
+      }),
+    ).toBe('midgame');
+
+    expect(
+      rollBarBrawlTrigger({
+        barVibe: 'classic',
+        isGameOver: true,
+        playerWonMatch: true,
+        isBreakShot: false,
+        foul: false,
+        pocketedCount: 1,
+        hotStreak: 1,
+        shotCount: 12,
+        lastBrawlShotCount: 11,
+        rng: () => 0.2,
+      }),
+    ).toBe('endgame');
+
+    // 3. Fighters stay strictly outside the pool table perimeter (balls untouched!)
+    const clamped = resolveBrawlFloorPos(0.1, 0.1, 0.3);
+    expect(Math.abs(clamped.x) >= 1.77 || Math.abs(clamped.z) >= 1.17).toBe(true);
+
+    // 4. Bar weapon grab, chalk blind projectile, parry counter, and full knockout flow
+    const brawl = createBrawlSession({
+      trigger: 'midgame',
+      vibe: 'classic',
+      opponentName: 'Hustler AI',
+      playerX: -2.2,
+      playerZ: 0,
+      rng: () => 0.2, // spawns 1v1 opponent
+    });
+    expect(brawl.enemies.length).toBe(1);
+    expect(brawl.pickups.length).toBeGreaterThanOrEqual(4);
+
+    // Grab the Chalk Cube pickup and throw it straight into the opponent!
+    const chalkPickup = brawl.pickups.find((p) => p.kind === 'chalk')!;
+    const grabEv = grabNearbyBrawlWeapon(brawl, chalkPickup.x, chalkPickup.z);
+    expect(grabEv?.type).toBe('pickup');
+    expect(brawl.playerWeapon).toBe('chalk');
+
+    const enemy = brawl.enemies[0];
+    brawl.introTimer = 0;
+    enemy.action = 'approach';
+    enemy.x = -2.2;
+    enemy.z = -1.2;
+    const throwEvs = triggerPlayerBrawlAction({
+      brawl,
+      action: 'primary',
+      playerX: -2.2,
+      playerY: 1.62,
+      playerZ: 0,
+      lookDirX: 0,
+      lookDirY: -0.05,
+      lookDirZ: -1,
+    });
+    expect(throwEvs.some((e) => e.type === 'whoosh')).toBe(true);
+    expect(brawl.projectiles.length).toBe(1);
+
+    // Step simulation until chalk hits & blinds opponent!
+    let chalkHit = false;
+    for (let i = 0; i < 30; i += 1) {
+      const { events } = stepBrawlSimulation({
+        brawl,
+        rawDt: 1 / 60,
+        playerX: -2.2,
+        playerY: 1.62,
+        playerZ: 0,
+        playerYaw: 0,
+        blocking: false,
+        ducking: false,
+        rng: () => 0.9,
+      });
+      if (events.some((e) => e.type === 'chalkPoof')) {
+        chalkHit = true;
+        break;
+      }
+    }
+    expect(chalkHit).toBe(true);
+    expect(enemy.blindedTimer).toBeGreaterThan(0);
+
+    // Test split-second Parry Counter on opponent haymaker windup!
+    enemy.action = 'windup';
+    enemy.attackKind = 'haymaker';
+    enemy.actionTimer = 0.3;
+    enemy.actionDuration = 0.68;
+    enemy.blindedTimer = 0;
+    enemy.x = -2.2;
+    enemy.z = -1.3;
+    const parryStep = stepBrawlSimulation({
+      brawl,
+      rawDt: 1 / 60,
+      playerX: -2.2,
+      playerY: 1.62,
+      playerZ: 0,
+      playerYaw: 0,
+      blocking: true, // fresh Right-Click raise!
+      ducking: false,
+      rng: () => 0.5,
+    });
+    expect(parryStep.events.some((e) => e.type === 'parry')).toBe(true);
+    expect(brawl.counterReadyTimer).toBeGreaterThan(0);
+    expect(brawl.countersLanded).toBe(1);
   });
 });

@@ -9,6 +9,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Swords,
   Trophy,
   User,
   Volume2,
@@ -29,6 +30,9 @@ import {
   AiDifficulty,
   AimGuideLevel,
   BallState,
+  BarVibe,
+  BrawlResultSummary,
+  BrawlTriggerKind,
   CueSpin,
   PlayMode,
   PoolMatchState,
@@ -53,14 +57,18 @@ function createInitialMatch(opts: {
   variant: PoolVariant;
   mode: PlayMode;
   aiDifficulty: AiDifficulty;
+  barVibe?: BarVibe;
   p1Wins?: number;
   p2Wins?: number;
+  brawlWins?: number;
+  brawlLosses?: number;
 }): PoolMatchState {
   const names = makePlayerNames(opts.mode, opts.aiDifficulty);
   return {
     variant: opts.variant,
     mode: opts.mode,
     aiDifficulty: opts.aiDifficulty,
+    barVibe: opts.barVibe ?? 'classic',
     currentPlayer: 1,
     playerNames: names,
     groups: [null, null],
@@ -77,6 +85,13 @@ function createInitialMatch(opts: {
         : `${names[0]} to Break · Walk around (WASD), press F to line up shot, or move cue ball`,
     statusTone: 'neutral',
     shotCount: 0,
+    hotStreak: 0,
+    lastBrawlShotCount: 0,
+    brawlTrigger: null,
+    brawlPrePhase: null,
+    brawlLastResult: null,
+    brawlWins: opts.brawlWins ?? 0,
+    brawlLosses: opts.brawlLosses ?? 0,
     p1Wins: opts.p1Wins ?? 0,
     p2Wins: opts.p2Wins ?? 0,
   };
@@ -106,9 +121,11 @@ export const App: React.FC = () => {
   }, []);
 
   const [match, setMatch] = useState<PoolMatchState>(() =>
-    createInitialMatch({ variant: '8ball', mode: 'ai', aiDifficulty: 'hustler' }),
+    createInitialMatch({ variant: '8ball', mode: 'ai', aiDifficulty: 'hustler', barVibe: 'classic' }),
   );
   const [spin, setSpin] = useState<CueSpin>({ x: 0, y: 0 });
+  const matchPhaseRef = useRef(match.phase);
+  matchPhaseRef.current = match.phase;
 
   const initialBalls = useMemo(() => createRack('8ball'), []);
   const ballsRef = useRef<BallState[]>(initialBalls);
@@ -132,6 +149,7 @@ export const App: React.FC = () => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (e.repeat) return;
+      if (matchPhaseRef.current === 'brawling') return;
 
       if (e.code === 'KeyF') {
         setCameraMode((prev) => (prev === 'aim' ? 'walk' : 'aim'));
@@ -143,13 +161,97 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  // Automatically snap from 2D View straight into 3D Walk first-person if a Bar Brawl erupts!
+  useEffect(() => {
+    if (match.phase === 'brawling' && cameraMode !== 'walk') {
+      setCameraMode('walk');
+    }
+  }, [match.phase, cameraMode]);
+
+  const handleProvokeBrawl = useCallback(() => {
+    setMatch((prev) => {
+      if (prev.phase !== 'aiming') return prev;
+      return {
+        ...prev,
+        phase: 'brawling',
+        brawlTrigger: 'provoke' as BrawlTriggerKind,
+        brawlPrePhase: 'aiming',
+        lastBrawlShotCount: prev.shotCount,
+        statusBanner: 'BAR BRAWL! Square up around the pool table!',
+        statusTone: 'foul',
+      };
+    });
+    setCameraMode('walk');
+  }, []);
+
+  const handleFinishBrawl = useCallback((result: BrawlResultSummary) => {
+    setMatch((prev) => {
+      const nextBrawlWins = prev.brawlWins + (result.won ? 1 : 0);
+      const nextBrawlLosses = prev.brawlLosses + (result.won ? 0 : 1);
+
+      // End-of-game sore-loser showdown -> proceed to upgraded Victory Modal!
+      if (prev.brawlPrePhase === 'gameOver') {
+        const wonPool = prev.winner === 1;
+        const upgradedReason =
+          wonPool && result.won
+            ? `${prev.winReason ?? 'Won the rack!'} Plus a clean Bar Brawl KO!`
+            : wonPool && !result.won
+            ? `${prev.winReason ?? 'Won the rack!'} …lost the post-match bar fight though.`
+            : !wonPool && result.won
+            ? `${prev.winReason ?? 'Lost the rack'} — but you won the bar fight!`
+            : prev.winReason ?? 'Rough night at the pool hall.';
+        return {
+          ...prev,
+          phase: 'gameOver',
+          brawlTrigger: null,
+          brawlPrePhase: null,
+          brawlLastResult: result,
+          brawlWins: nextBrawlWins,
+          brawlLosses: nextBrawlLosses,
+          winReason: upgradedReason,
+          statusBanner: result.headline,
+          statusTone: result.won ? 'win' : 'foul',
+        };
+      }
+
+      // Mid-game / Provoke brawl -> seamlessly resume exact untouched pool table!
+      // Winner of the brawl claims Ball-in-Hand!
+      const nextPlayer: 1 | 2 =
+        prev.mode === 'practice' ? 1 : result.won ? 1 : 2;
+      return {
+        ...prev,
+        phase: 'aiming',
+        currentPlayer: nextPlayer,
+        ballInHand: prev.mode === 'practice' ? result.won : true,
+        behindHeadString: false,
+        brawlTrigger: null,
+        brawlPrePhase: null,
+        brawlLastResult: result,
+        brawlWins: nextBrawlWins,
+        brawlLosses: nextBrawlLosses,
+        statusBanner: result.won
+          ? `Brawl Won! ${prev.playerNames[0]} takes Ball-in-Hand — drag cue ball or aim`
+          : prev.mode === 'practice'
+          ? 'Bouncer broke it up! Back to the table'
+          : `Bouncer broke it up · ${prev.playerNames[1]} gets Ball-in-Hand`,
+        statusTone: result.won ? 'good' : 'foul',
+      };
+    });
+  }, []);
+
+  const handleInstantBarVibeChange = useCallback((nextVibe: BarVibe) => {
+    setMatch((prev) => ({ ...prev, barVibe: nextVibe }));
+  }, []);
+
   const startFreshRack = useCallback(
     (opts: {
       variant: PoolVariant;
       mode: PlayMode;
       aiDifficulty: AiDifficulty;
+      barVibe?: BarVibe;
       keepScore?: boolean;
     }) => {
+      billiardAudio.stopBrawlMusic();
       const freshBalls = createRack(opts.variant);
       ballsRef.current = freshBalls;
       sharedAimAngleRef.current = 0;
@@ -165,8 +267,11 @@ export const App: React.FC = () => {
           variant: opts.variant,
           mode: opts.mode,
           aiDifficulty: opts.aiDifficulty,
+          barVibe: opts.barVibe ?? prev.barVibe,
           p1Wins: opts.keepScore ? prev.p1Wins : 0,
           p2Wins: opts.keepScore ? prev.p2Wins : 0,
+          brawlWins: opts.keepScore ? prev.brawlWins : 0,
+          brawlLosses: opts.keepScore ? prev.brawlLosses : 0,
         }),
       );
     },
@@ -180,6 +285,7 @@ export const App: React.FC = () => {
       aiDifficulty: AiDifficulty;
       themeId: TableThemeId;
       aimGuideLevel: AimGuideLevel;
+      barVibe: BarVibe;
     }) => {
       setThemeId(opts.themeId);
       setAimGuideLevel(opts.aimGuideLevel);
@@ -188,6 +294,7 @@ export const App: React.FC = () => {
         variant: opts.variant,
         mode: opts.mode,
         aiDifficulty: opts.aiDifficulty,
+        barVibe: opts.barVibe,
         keepScore: false,
       });
     },
@@ -250,6 +357,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className={cameraMode === 'walk' ? 'is-active' : ''}
+              disabled={match.phase === 'brawling'}
               onClick={() => setCameraMode('walk')}
               title="Walk freely around the 3D billiard bar (WASD + Drag Look)"
             >
@@ -259,6 +367,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className={cameraMode === 'aim' ? 'is-active' : ''}
+              disabled={match.phase === 'brawling'}
               onClick={() => setCameraMode('aim')}
               title="Step up behind the cue ball in 3D [F]"
             >
@@ -269,6 +378,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               className={cameraMode === 'top' ? 'is-active' : ''}
+              disabled={match.phase === 'brawling'}
               onClick={() => setCameraMode('top')}
               title="Play in the original classic 2D top-down view [V]"
             >
@@ -351,6 +461,14 @@ export const App: React.FC = () => {
 
         {/* Right Compact Controls + Theme Swatches + Fullscreen */}
         <div className="top-actions">
+          {(match.brawlWins > 0 || match.brawlLosses > 0) && (
+            <div className="brawl-record-chip mono" title="Bar Brawl Win–Loss Record">
+              <Swords size={12} />
+              <span>
+                {match.brawlWins}W-{match.brawlLosses}L
+              </span>
+            </div>
+          )}
           <div className="quick-themes" title="Switch table felt finish">
             {TABLE_THEMES.map((t) => (
               <button
@@ -416,20 +534,22 @@ export const App: React.FC = () => {
 
       {/* Full-Bleed Billiard Stage with Floating Translucent HUD Overlays */}
       <main className={`table-main ${cameraMode === 'top' ? 'is-2d-mode' : 'is-3d-mode'}`}>
-        {/* Floating Status Banner (Top-Left over Stage) */}
-        <div className={`status-ticker stage-status-float tone-${match.statusTone}`} aria-live="polite">
-          <span className="status-dot" />
-          <span>{match.statusBanner}</span>
-          {match.variant === '8ball' &&
-            match.mode !== 'practice' &&
-            match.phase === 'aiming' &&
-            isPlayerOnEightBall(uiBalls, match.groups[match.currentPlayer - 1]) &&
-            match.calledPocketId === null && (
-              <span className="call-hint-chip">Click a pocket to call the 8-Ball</span>
-            )}
-        </div>
+        {/* Floating Status Banner (hidden during active Brawl HUD so bars never overlap) */}
+        {match.phase !== 'brawling' && (
+          <div className={`status-ticker stage-status-float tone-${match.statusTone}`} aria-live="polite">
+            <span className="status-dot" />
+            <span>{match.statusBanner}</span>
+            {match.variant === '8ball' &&
+              match.mode !== 'practice' &&
+              match.phase === 'aiming' &&
+              isPlayerOnEightBall(uiBalls, match.groups[match.currentPlayer - 1]) &&
+              match.calledPocketId === null && (
+                <span className="call-hint-chip">Click a pocket to call the 8-Ball</span>
+              )}
+          </div>
+        )}
 
-        {cameraMode === 'top' ? (
+        {cameraMode === 'top' && match.phase !== 'brawling' ? (
           <PoolTableCanvas
             ballsRef={ballsRef}
             match={match}
@@ -464,32 +584,39 @@ export const App: React.FC = () => {
             onSyncBallsUi={setUiBalls}
             onMatchUpdate={setMatch}
             onResetSpin={handleResetSpin}
+            onProvokeBrawl={handleProvokeBrawl}
+            onFinishBrawl={handleFinishBrawl}
           />
         )}
 
-        {/* Floating Bottom-Left Compact Controls Strip */}
-        <div className="controls-strip stage-controls-float">
-          {cameraMode === 'walk' ? (
-            <span>
-              <kbd>WASD</kbd> Walk · <kbd>Drag</kbd> Look · <kbd>C</kbd> Crouch · <kbd>F</kbd> Aim · <kbd>V</kbd> 2D
-            </span>
-          ) : cameraMode === 'aim' ? (
-            <span>
-              <kbd>Drag</kbd>/<kbd>A</kbd><kbd>D</kbd> Aim · <kbd>W</kbd><kbd>S</kbd> Lean ·{' '}
-              <kbd>SHOOT</kbd>/<kbd>Space</kbd> Strike · <kbd>F</kbd> Walk
-            </span>
-          ) : (
-            <span>
-              <kbd>Drag</kbd>/<kbd>Scroll</kbd>/<kbd>Q</kbd><kbd>E</kbd> Aim · Drag Cue on Break/Foul ·{' '}
-              <kbd>SHOOT</kbd>/<kbd>Space</kbd> Strike · <kbd>F</kbd> 3D
-            </span>
-          )}
-        </div>
+        {/* Floating Bottom-Left Compact Controls Strip (hidden during Brawl HUD) */}
+        {match.phase !== 'brawling' && (
+          <div className="controls-strip stage-controls-float">
+            {cameraMode === 'walk' ? (
+              <span>
+                <kbd>WASD</kbd> Walk · <kbd>Drag</kbd> Look · <kbd>C</kbd> Crouch · <kbd>F</kbd> Aim ·{' '}
+                <kbd>V</kbd> 2D{match.barVibe !== 'chill' ? ' · [T] Provoke' : ''}
+              </span>
+            ) : cameraMode === 'aim' ? (
+              <span>
+                <kbd>Drag</kbd>/<kbd>A</kbd><kbd>D</kbd> Aim · <kbd>W</kbd><kbd>S</kbd> Lean ·{' '}
+                <kbd>SHOOT</kbd>/<kbd>Space</kbd> Strike · <kbd>F</kbd> Walk
+              </span>
+            ) : (
+              <span>
+                <kbd>Drag</kbd>/<kbd>Scroll</kbd>/<kbd>Q</kbd><kbd>E</kbd> Aim · Drag Cue on Break/Foul ·{' '}
+                <kbd>SHOOT</kbd>/<kbd>Space</kbd> Strike · <kbd>F</kbd> 3D
+              </span>
+            )}
+          </div>
+        )}
 
-        {/* Floating Bottom-Right Compact Cue Spin Dial */}
-        <div className="stage-spin-float">
-          <SpinControl spin={spin} disabled={!isHumanAiming} onChange={setSpin} />
-        </div>
+        {/* Floating Bottom-Right Compact Cue Spin Dial (hidden during Brawl) */}
+        {match.phase !== 'brawling' && (
+          <div className="stage-spin-float">
+            <SpinControl spin={spin} disabled={!isHumanAiming} onChange={setSpin} />
+          </div>
+        )}
       </main>
 
       {/* Victory Overlay */}
@@ -500,9 +627,21 @@ export const App: React.FC = () => {
               <Trophy size={30} />
             </div>
             <p className="modal-kicker">
-              {match.variant === '8ball' ? '8-Ball Rack Complete' : '9-Ball Rack Complete'}
+              {match.brawlLastResult?.trigger === 'endgame'
+                ? match.brawlLastResult.won
+                  ? 'Rack + Bar Brawl Champion'
+                  : 'Rack Complete · Post-Match Brawl'
+                : match.variant === '8ball'
+                ? '8-Ball Rack Complete'
+                : '9-Ball Rack Complete'}
             </p>
-            <h2>{match.playerNames[match.winner - 1]} Wins!</h2>
+            <h2>
+              {match.brawlLastResult?.trigger === 'endgame' && match.winner === 1
+                ? match.brawlLastResult.won
+                  ? `${match.playerNames[0]} Won the Rack & the Fight!`
+                  : `${match.playerNames[0]} Won the Rack… Lost the Fight!`
+                : `${match.playerNames[match.winner - 1]} Wins!`}
+            </h2>
             <p className="victory-reason">{match.winReason}</p>
 
             <div className="victory-score-strip">
@@ -547,17 +686,19 @@ export const App: React.FC = () => {
       )}
 
       <SetupModal
-        key={`${showSetup}-${match.variant}-${match.mode}-${match.aiDifficulty}-${themeId}`}
+        key={`${showSetup}-${match.variant}-${match.mode}-${match.aiDifficulty}-${themeId}-${match.barVibe}`}
         open={showSetup}
         variant={match.variant}
         mode={match.mode}
         aiDifficulty={match.aiDifficulty}
         themeId={themeId}
         aimGuideLevel={aimGuideLevel}
+        barVibe={match.barVibe}
         onClose={() => setShowSetup(false)}
         onApplyAndRack={handleApplySetup}
         onInstantThemeChange={setThemeId}
         onInstantAimChange={setAimGuideLevel}
+        onInstantBarVibeChange={handleInstantBarVibeChange}
       />
     </div>
   );

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AiShotPlan, computeAiShot } from '../game/ai';
 import { computeAimPrediction } from '../game/aiming';
 import { billiardAudio } from '../game/audio';
+import { rollBarBrawlTrigger } from '../game/brawl';
 import {
   areBallsMoving,
   createEmptyShotTelemetry,
@@ -559,18 +560,43 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
             }
             onSyncBallsUi([...balls]);
             onResetSpin();
+            const nextStreak =
+              tel.pocketedIds.length > 0 && !tel.cueBallScratched ? m.hotStreak + 1 : 0;
+            const brawlSpark = rollBarBrawlTrigger({
+              barVibe: m.barVibe,
+              isGameOver: false,
+              playerWonMatch: false,
+              isBreakShot: m.isBreakShot,
+              foul: tel.cueBallScratched,
+              pocketedCount: tel.pocketedIds.length,
+              hotStreak: nextStreak,
+              shotCount: m.shotCount,
+              lastBrawlShotCount: m.lastBrawlShotCount,
+            });
             onMatchUpdate((prev) => ({
               ...prev,
               isBreakShot: false,
               ballInHand: tel.cueBallScratched,
               behindHeadString: false,
-              phase: 'aiming',
-              statusBanner: tel.cueBallScratched
+              hotStreak: nextStreak,
+              phase: brawlSpark ? 'brawling' : 'aiming',
+              brawlTrigger: brawlSpark,
+              brawlPrePhase: brawlSpark ? 'aiming' : null,
+              lastBrawlShotCount: brawlSpark ? prev.shotCount : prev.lastBrawlShotCount,
+              statusBanner: brawlSpark
+                ? 'BAR BRAWL! Cutting to 3D first-person!'
+                : tel.cueBallScratched
                 ? 'Scratch — drag cue ball anywhere & let go, or aim & shoot'
                 : tel.pocketedIds.length > 0
                 ? `Pocketed #${tel.pocketedIds.join(', #')} · Keep shooting`
                 : 'Practice Mode · Drag on table to aim, then pull Power or Right-Click to shoot',
-              statusTone: tel.cueBallScratched ? 'foul' : tel.pocketedIds.length > 0 ? 'good' : 'neutral',
+              statusTone: brawlSpark
+                ? 'foul'
+                : tel.cueBallScratched
+                ? 'foul'
+                : tel.pocketedIds.length > 0
+                ? 'good'
+                : 'neutral',
             }));
           } else {
             const outcome = evaluateTurnOutcome({
@@ -622,6 +648,22 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
             onSyncBallsUi([...balls]);
             onResetSpin();
 
+            const nextStreak =
+              !outcome.foul && tel.pocketedIds.length > 0 && outcome.keepTurn
+                ? m.hotStreak + 1
+                : 0;
+            const brawlSpark = rollBarBrawlTrigger({
+              barVibe: m.barVibe,
+              isGameOver: outcome.winner !== null,
+              playerWonMatch: outcome.winner === 1,
+              isBreakShot: m.isBreakShot,
+              foul: outcome.foul,
+              pocketedCount: tel.pocketedIds.length,
+              hotStreak: nextStreak,
+              shotCount: m.shotCount,
+              lastBrawlShotCount: m.lastBrawlShotCount,
+            });
+
             onMatchUpdate((prev) => ({
               ...prev,
               currentPlayer: outcome.nextPlayer,
@@ -630,11 +672,20 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
               ballInHand: outcome.winner ? false : outcome.ballInHand,
               behindHeadString: outcome.behindHeadString,
               calledPocketId: null,
-              phase: outcome.winner ? 'gameOver' : 'aiming',
+              hotStreak: nextStreak,
+              phase: brawlSpark ? 'brawling' : outcome.winner ? 'gameOver' : 'aiming',
+              brawlTrigger: brawlSpark,
+              brawlPrePhase: brawlSpark ? (outcome.winner ? 'gameOver' : 'aiming') : null,
+              lastBrawlShotCount: brawlSpark ? prev.shotCount : prev.lastBrawlShotCount,
+              brawlLastResult: outcome.winner && !brawlSpark ? null : prev.brawlLastResult,
               winner: outcome.winner,
               winReason: outcome.winReason,
-              statusBanner: outcome.headline,
-              statusTone: outcome.winner
+              statusBanner: brawlSpark
+                ? 'BAR BRAWL! Cutting to 3D first-person!'
+                : outcome.headline,
+              statusTone: brawlSpark
+                ? 'foul'
+                : outcome.winner
                 ? 'win'
                 : outcome.foul
                 ? 'foul'

@@ -1142,6 +1142,17 @@ button {
   font-size: 0.84rem;
 }
 
+.seg-card-stack {
+  flex-direction: column;
+  gap: 2px;
+  text-align: center;
+}
+
+.seg-card-stack span {
+  font-size: 0.68rem;
+  color: var(--text-sec);
+}
+
 .choice-card:hover,
 .theme-card:hover,
 .seg-card:hover {
@@ -1321,5 +1332,436 @@ button {
   }
   .power-rail-col {
     width: 36px;
+  }
+}
+
+/* =========================================================
+   3D BAR BRAWL ARCADE OVERLAY, PROVOKE BUTTON & RECORD CHIP
+   ========================================================= */
+
+.brawl-record-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(244, 63, 94, 0.16);
+  border: 1px solid rgba(244, 63, 94, 0.42);
+  color: #fda4af;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.provoke-brawl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(153, 27, 27, 0.78);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #ffe4e6;
+  font-size: 0.76rem;
+  font-weight: 700;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  transition: transform 0.14s, background-color 0.14s, border-color 0.14s;
+}
+
+.provoke-brawl-pill:hover {
+  transform: translateY(-1px);
+  background: rgba(185, 28, 28, 0.9);
+  border-color: rgba(253, 164, 175, 0.85);
+}
+
+.provoke-brawl-pill kbd {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 0.68rem;
+}
+
+.brawl-hud-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 18px 16px;
+}
+
+.brawl-hurt-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at center, transparent 42%, rgba(225, 29, 72, 0.68) 100%);
+  pointer-events: none;
+}
+
+.brawl-counter-vignette {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 80px rgba(250, 204, 21, 0.42);
+  pointer-events: none;
+}
+
+.brawl-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid rgba(248, 250, 252, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.08s, border-color 0.08s;
+}
+
+.brawl-reticle.is-hit {
+  transform: translate(-50%, -50%) scale(1.42);
+  border-color: #facc15;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.85);
+}
+
+.brawl-reticle-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: #f8fafc;
+}
+
+.brawl-top-strip {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.brawl-hp-card {
+  width: min(295px, 36vw);
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: rgba(11, 15, 24, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.brawl-hp-card.is-ko {
+  opacity: 0.45;
+  filter: grayscale(0.7);
+}
+
+.brawl-hp-card.is-danger {
+  border-color: rgba(244, 63, 94, 0.85);
+  box-shadow: 0 0 22px rgba(244, 63, 94, 0.42);
+}
+
+.brawl-hp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 0.78rem;
+}
+
+.brawl-name-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+}
+
+.brawl-hp-num {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-sec);
+}
+
+.brawl-hp-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.brawl-hp-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.12s ease-out;
+}
+
+.brawl-hp-fill.is-high {
+  background: linear-gradient(90deg, #10b981, #34d399);
+}
+
+.brawl-hp-fill.is-mid {
+  background: linear-gradient(90deg, #d97706, #facc15);
+}
+
+.brawl-hp-fill.is-low,
+.brawl-hp-fill.is-enemy-fill {
+  background: linear-gradient(90deg, #e11d48, #fb7185);
+}
+
+.brawl-weapon-row {
+  margin-top: 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.brawl-weapon-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--text-sec);
+}
+
+.brawl-weapon-chip.is-armed {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+
+.brawl-state-badge {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.63rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.brawl-state-badge.is-block {
+  background: rgba(56, 189, 248, 0.26);
+  color: #7dd3fc;
+}
+
+.brawl-state-badge.is-duck {
+  background: rgba(16, 185, 129, 0.26);
+  color: #6ee7b7;
+}
+
+.brawl-state-badge.is-blind {
+  background: rgba(56, 189, 248, 0.34);
+  color: #bae6fd;
+}
+
+.brawl-timer-badge {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 7px 14px;
+  border-radius: 14px;
+  background: rgba(127, 29, 29, 0.85);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #ffe4e6;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+.brawl-timer-kicker {
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #fda4af;
+}
+
+.brawl-timer-badge strong {
+  font-size: 1.05rem;
+}
+
+.brawl-enemies-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  align-items: flex-end;
+}
+
+.brawl-callout-banner {
+  position: absolute;
+  top: 94px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(480px, 86vw);
+  padding: 9px 18px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1.5px solid rgba(250, 204, 21, 0.65);
+  text-align: center;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+}
+
+.brawl-callout-speaker {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #facc15;
+  margin-bottom: 2px;
+}
+
+.brawl-callout-banner p {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.brawl-counter-flash {
+  position: absolute;
+  left: 50%;
+  bottom: 102px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 22px;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65);
+  animation: brawlPulse 0.36s ease-in-out infinite alternate;
+}
+
+.brawl-counter-flash.is-parry {
+  background: linear-gradient(135deg, #0284c7, #38bdf8);
+  color: #082f49;
+  border: 2px solid #e0f2fe;
+}
+
+.brawl-counter-flash.is-duck {
+  background: linear-gradient(135deg, #e11d48, #f97316);
+  color: #fff;
+  border: 2px solid #fecdd3;
+}
+
+.brawl-counter-flash.is-ready {
+  background: linear-gradient(135deg, #eab308, #f97316);
+  color: #1c1917;
+  border: 2px solid #fef08a;
+}
+
+.brawl-pickup-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 58px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 15px;
+  border-radius: 999px;
+  background: rgba(8, 47, 73, 0.88);
+  border: 1.5px solid rgba(56, 189, 248, 0.72);
+  color: #e0f2fe;
+  font-size: 0.8rem;
+  backdrop-filter: blur(10px);
+}
+
+.brawl-pickup-pill kbd,
+.brawl-controls-dock kbd {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.brawl-finish-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 20px 28px;
+  border-radius: 20px;
+  text-align: center;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+  min-width: min(360px, 86vw);
+}
+
+.brawl-finish-card.is-win {
+  background: rgba(6, 78, 59, 0.9);
+  border: 2px solid rgba(52, 211, 153, 0.75);
+}
+
+.brawl-finish-card.is-loss {
+  background: rgba(127, 29, 29, 0.9);
+  border: 2px solid rgba(251, 113, 133, 0.75);
+}
+
+.brawl-finish-kicker {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #facc15;
+  margin-bottom: 4px;
+}
+
+.brawl-finish-card h3 {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 1.32rem;
+  color: #fff;
+}
+
+.brawl-finish-card p {
+  margin: 0 0 10px;
+  font-size: 0.84rem;
+  color: rgba(248, 250, 252, 0.88);
+}
+
+.brawl-finish-stats {
+  display: inline-flex;
+  gap: 10px;
+  font-size: 0.76rem;
+  color: #fde68a;
+}
+
+.brawl-controls-dock {
+  position: relative;
+  z-index: 2;
+  align-self: center;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(11, 15, 24, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 0.73rem;
+  color: var(--text-sec);
+  backdrop-filter: blur(10px);
+}
+
+@keyframes brawlPulse {
+  from {
+    transform: translateX(-50%) scale(0.98);
+  }
+  to {
+    transform: translateX(-50%) scale(1.06);
   }
 }
