@@ -212,13 +212,39 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   // Post-shot camera transition guard so rising into Full-Table Walk isn't overwritten by faceCueBallInWalk
   const suppressAimToWalkFaceCueRef = useRef(false);
 
-  // Active 3D Bar Brawl state & zero-churn HUD snapshot
+  // Active 3D Bar Brawl state & zero-churn HUD snapshot + FPS Pointer Lock
   const brawlRef = useRef<BrawlSessionState | null>(null);
   const [brawlHud, setBrawlHud] = useState<BrawlHudSnapshot | null>(null);
+  const [brawlPointerLocked, setBrawlPointerLocked] = useState(false);
+  const brawlPointerLockedRef = useRef(false);
   const brawlBlockingRef = useRef(false);
   const brawlLeftDownPosRef = useRef<Vec2 | null>(null);
   const brawlLeftDraggedRef = useRef(false);
   const lastBrawlHudSyncRef = useRef(0);
+
+  const requestBrawlPointerLock = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof document === 'undefined' || document.pointerLockElement === canvas) {
+      return;
+    }
+    try {
+      const maybePromise = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
+    } catch {
+      // Browser may require a direct click before granting pointer lock; next click retries!
+    }
+  }, []);
+
+  const exitBrawlPointerLock = useCallback(() => {
+    if (typeof document === 'undefined' || !document.pointerLockElement) return;
+    try {
+      document.exitPointerLock?.();
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const handleBrawlEvents = useCallback((events: BrawlEvent[], s3d: PoolScene3D) => {
     if (events.length === 0) return;
@@ -288,7 +314,56 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       !placingCueModeRef.current &&
       (match.mode !== 'ai' || match.currentPlayer === 1);
     setPowerBarInteractive(humanCanShoot);
-  }, [match, placingCueMode]);
+    if (match.phase === 'brawling') {
+      requestBrawlPointerLock();
+    } else if (brawlPointerLockedRef.current) {
+      exitBrawlPointerLock();
+    }
+  }, [match, placingCueMode, requestBrawlPointerLock, exitBrawlPointerLock]);
+
+  // FPS Pointer Lock lifecycle & raw movementX/Y camera rotation during Bar Brawls
+  useEffect(() => {
+    const onPointerLockChange = () => {
+      const locked =
+        typeof document !== 'undefined' &&
+        canvasRef.current !== null &&
+        document.pointerLockElement === canvasRef.current;
+      brawlPointerLockedRef.current = locked;
+      setBrawlPointerLocked(locked);
+      if (locked && matchRef.current.phase !== 'brawling') {
+        exitBrawlPointerLock();
+      }
+    };
+
+    const onLockedMouseMove = (e: MouseEvent) => {
+      if (!brawlPointerLockedRef.current || matchRef.current.phase !== 'brawling') return;
+      const s3d = scene3dRef.current;
+      if (!s3d) return;
+      // Ignore occasional pointer-lock warp spikes (>300px single-event jump)
+      if (Math.abs(e.movementX) > 300 || Math.abs(e.movementY) > 300) return;
+      s3d.camRig.walkYaw -= e.movementX * 0.0028;
+      s3d.camRig.walkPitch = Math.max(
+        -0.65,
+        Math.min(0.45, s3d.camRig.walkPitch - e.movementY * 0.0024),
+      );
+    };
+
+    const onWindowMouseUp = (e: MouseEvent) => {
+      if (e.button === 2 && brawlBlockingRef.current) {
+        brawlBlockingRef.current = false;
+      }
+    };
+
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+    document.addEventListener('mousemove', onLockedMouseMove);
+    window.addEventListener('mouseup', onWindowMouseUp);
+    return () => {
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
+      document.removeEventListener('mousemove', onLockedMouseMove);
+      window.removeEventListener('mouseup', onWindowMouseUp);
+      exitBrawlPointerLock();
+    };
+  }, [exitBrawlPointerLock]);
 
   useEffect(() => {
     spinRef.current = spin;
@@ -405,6 +480,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     brawlBlockingRef.current = false;
     setBrawlHud(null);
     billiardAudio.stopBrawlMusic();
+    exitBrawlPointerLock();
     bihPreviewRef.current = { x: HEAD_STRING_X - 20, y: PLAY_H / 2 };
     setPowerUi(0);
     scene3dRef.current?.resetBallOrientations(ballsRef.current);
@@ -495,6 +571,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           !pendingStrokeRef.current &&
           (m.mode !== 'ai' || m.currentPlayer === 1)
         ) {
+          requestBrawlPointerLock();
           onProvokeBrawl();
           return;
         }
@@ -572,6 +649,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     handleBrawlEvents,
     onCameraModeChange,
     onProvokeBrawl,
+    requestBrawlPointerLock,
     setPowerUi,
     snapFaceNearestBrawlEnemy,
   ]);
@@ -1037,6 +1115,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           }
           handleBrawlEvents([{ type: 'start' }], s3d);
           billiardAudio.startBrawlMusic();
+          requestBrawlPointerLock();
           setBrawlHud(
             buildBrawlHudSnapshot(session, s3d.camRig.walkPos.x, s3d.camRig.walkPos.z),
           );
@@ -1071,6 +1150,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           brawlRef.current = null;
           brawlBlockingRef.current = false;
           billiardAudio.stopBrawlMusic();
+          exitBrawlPointerLock();
           setBrawlHud(null);
           const cueAfter = balls.find((b) => b.id === 0);
           if (cueAfter && !cueAfter.pocketed) {
@@ -1082,6 +1162,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         brawlRef.current = null;
         brawlBlockingRef.current = false;
         billiardAudio.stopBrawlMusic();
+        exitBrawlPointerLock();
         setBrawlHud(null);
       }
 
@@ -1285,8 +1366,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     if (!s3d) return;
     hoverClientPosRef.current = { x: e.clientX, y: e.clientY };
 
-    // 0. BAR BRAWL 360° Look Drag
+    // 0. BAR BRAWL 360° Look (Pointer Lock handles free mouse look via document mousemove; drag works as fallback!)
     if (matchRef.current.phase === 'brawling') {
+      if (brawlPointerLockedRef.current) return;
       if (isWalkLookingRef.current && lastClientPosRef.current) {
         const dx = e.clientX - lastClientPosRef.current.x;
         const dy = e.clientY - lastClientPosRef.current.y;
@@ -1300,7 +1382,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         s3d.camRig.walkYaw -= dx * 0.0052;
         s3d.camRig.walkPitch = Math.max(
           -0.65,
-          Math.min(0.42, s3d.camRig.walkPitch - dy * 0.0038),
+          Math.min(0.45, s3d.camRig.walkPitch - dy * 0.0038),
         );
         lastClientPosRef.current = { x: e.clientX, y: e.clientY };
       }
@@ -1400,24 +1482,30 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     if (!s3d || !canvas) return;
     const rect = canvas.getBoundingClientRect();
 
-    // 0. BAR BRAWL Controls: Right-Click = Block/Parry, Left-Click = Punch/Swing (or tap to throw) + Drag Look!
+    // 0. BAR BRAWL Controls: Lock mouse into true FPS look, Right-Click = Block/Parry, Left-Click = Punch/Use/Throw!
     if (matchRef.current.phase === 'brawling' && brawlRef.current) {
       const brawl = brawlRef.current;
+      const wasLocked = brawlPointerLockedRef.current;
+      if (!wasLocked) {
+        requestBrawlPointerLock();
+      }
       if (e.button === 2) {
-        e.currentTarget.setPointerCapture(e.pointerId);
+        if (!wasLocked) e.currentTarget.setPointerCapture(e.pointerId);
         brawlBlockingRef.current = true;
         return;
       }
       if (e.button === 0) {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        isWalkLookingRef.current = true;
-        lastClientPosRef.current = { x: e.clientX, y: e.clientY };
-        brawlLeftDownPosRef.current = { x: e.clientX, y: e.clientY };
-        brawlLeftDraggedRef.current = false;
+        if (!wasLocked) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          isWalkLookingRef.current = true;
+          lastClientPosRef.current = { x: e.clientX, y: e.clientY };
+          brawlLeftDownPosRef.current = { x: e.clientX, y: e.clientY };
+          brawlLeftDraggedRef.current = false;
+        }
 
-        // Instant zero-latency strike for melee (bare fists, pool cue, bar stool)!
-        // For throwables (bottle, chalk), throw cleanly on quick tap in pointerUp so drag-look won't waste them!
-        if (brawl.playerWeapon !== 'bottle' && brawl.playerWeapon !== 'chalk') {
+        // When pointer-locked, EVERY weapon (including Bottle & Chalk!) fires/throws instantly on Left-Click!
+        // When unlocked (fallback), melee fires immediately and throwables fire on quick tap in pointerUp.
+        if (wasLocked || (brawl.playerWeapon !== 'bottle' && brawl.playerWeapon !== 'chalk')) {
           const fwd = s3d.getWalkForward3D();
           const evs = triggerPlayerBrawlAction({
             brawl,
@@ -1706,7 +1794,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         />
 
         {/* Active 3D Bar Brawl Arcade HUD Overlay */}
-        {brawlHud && <BrawlHudOverlay hud={brawlHud} />}
+        {brawlHud && <BrawlHudOverlay hud={brawlHud} pointerLocked={brawlPointerLocked} />}
 
         {/* Bottom Floating Stance Reach & Limit HUD (hidden during active Bar Brawl!) */}
         {match.phase !== 'brawling' && (
@@ -1803,7 +1891,10 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               <button
                 type="button"
                 className="provoke-brawl-pill"
-                onClick={onProvokeBrawl}
+                onClick={() => {
+                  requestBrawlPointerLock();
+                  onProvokeBrawl();
+                }}
                 title="Talk trash to spark a 3D Bar Brawl right now [T]"
               >
                 <Swords size={14} />

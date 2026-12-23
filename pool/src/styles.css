@@ -1744,6 +1744,32 @@ button {
   color: #fde68a;
 }
 
+.brawl-lock-hint {
+  position: absolute;
+  left: 50%;
+  top: 162px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fef3c7;
+  font-size: 0.76rem;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
+.brawl-lock-hint kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  font-size: 0.68rem;
+}
+
 .brawl-controls-dock {
   position: relative;
   z-index: 2;

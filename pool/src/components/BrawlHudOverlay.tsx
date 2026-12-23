@@ -1,12 +1,13 @@
 import React from 'react';
-import { Flame, Hand, Shield, Sparkles, Swords, Zap } from 'lucide-react';
+import { Flame, Hand, MousePointerClick, Shield, Sparkles, Swords, Zap } from 'lucide-react';
 import { BrawlHudSnapshot } from '../game/brawl';
 
 interface BrawlHudOverlayProps {
   hud: BrawlHudSnapshot;
+  pointerLocked: boolean;
 }
 
-export const BrawlHudOverlay: React.FC<BrawlHudOverlayProps> = ({ hud }) => {
+export const BrawlHudOverlay: React.FC<BrawlHudOverlayProps> = ({ hud, pointerLocked }) => {
   const playerPct = Math.max(0, Math.min(100, (hud.playerHp / hud.playerMaxHp) * 100));
 
   return (
@@ -145,12 +146,22 @@ export const BrawlHudOverlay: React.FC<BrawlHudOverlayProps> = ({ hud }) => {
         </div>
       )}
 
+      {/* Click-to-Lock Mouse Hint when Pointer Lock isn't active yet (e.g. random post-shot brawl or after Esc) */}
+      {!hud.finished && !pointerLocked && (
+        <div className="brawl-lock-hint">
+          <MousePointerClick size={14} />
+          <span>
+            <strong>Click anywhere</strong> to lock mouse for FPS look (<kbd>Esc</kbd> to unlock)
+          </span>
+        </div>
+      )}
+
       {/* Bottom Brawl Controls Strip */}
       <div className="brawl-controls-dock">
         <span>
-          <kbd>WASD</kbd> Move · <kbd>Shift</kbd> Run · <kbd>Drag</kbd>/<kbd>Q</kbd> Face ·{' '}
-          <kbd>L-Click</kbd> Punch/Use · <kbd>R-Click</kbd> Block/Parry · <kbd>C</kbd> Duck ·{' '}
-          <kbd>Space</kbd> Heavy/Throw · <kbd>E</kbd> Grab Weapon
+          <kbd>Mouse</kbd> Look · <kbd>WASD</kbd>+<kbd>Shift</kbd> Run · <kbd>L-Click</kbd>{' '}
+          Punch/Throw · <kbd>R-Click</kbd> Block/Parry · <kbd>C</kbd> Duck · <kbd>Space</kbd>{' '}
+          Heavy · <kbd>E</kbd> Grab · <kbd>Esc</kbd> Unlock
         </span>
       </div>
     </div>
