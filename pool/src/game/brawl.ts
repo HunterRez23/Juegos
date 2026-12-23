@@ -291,30 +291,32 @@ export function rollBarBrawlTrigger(params: {
 
   if (barVibe === 'chill') return null;
 
-  // End-of-game sore-loser showdown!
+  // End-of-game sore-loser showdown (rare surprise!)
   if (isGameOver) {
     if (!playerWonMatch) {
-      // Occasional sore-winner taunt brawl on Rowdy Night
-      const chance = barVibe === 'rowdy' ? 0.35 : 0.12;
+      const chance = barVibe === 'rowdy' ? 0.12 : 0.04;
       return rng() < chance ? 'endgame' : null;
     }
-    const chance = barVibe === 'rowdy' ? 0.72 : 0.38;
+    const chance = barVibe === 'rowdy' ? 0.35 : 0.16;
     return rng() < chance ? 'endgame' : null;
   }
 
-  // Mid-game: never interrupt the opening break shot, and enforce cooldown between brawls
-  if (isBreakShot || shotCount < 2) return null;
-  const minCooldown = barVibe === 'rowdy' ? 2 : 4;
+  // Mid-game: never interrupt opening shots, and enforce a generous cooldown so fights stay genuinely rare!
+  const minShot = barVibe === 'rowdy' ? 3 : 4;
+  if (isBreakShot || shotCount < minShot) return null;
+  const minCooldown = barVibe === 'rowdy' ? 6 : 12;
   if (lastBrawlShotCount > 0 && shotCount - lastBrawlShotCount < minCooldown) {
     return null;
   }
 
-  let chance = barVibe === 'rowdy' ? 0.16 : 0.045;
-  if (foul) chance += barVibe === 'rowdy' ? 0.18 : 0.09;
-  if (hotStreak >= 2) chance += barVibe === 'rowdy' ? 0.18 : 0.1;
-  if (pocketedCount >= 2) chance += barVibe === 'rowdy' ? 0.14 : 0.08;
+  let chance = barVibe === 'rowdy' ? 0.045 : 0.012;
+  if (foul) chance += barVibe === 'rowdy' ? 0.055 : 0.022;
+  if (hotStreak >= (barVibe === 'rowdy' ? 2 : 3)) {
+    chance += barVibe === 'rowdy' ? 0.06 : 0.025;
+  }
+  if (pocketedCount >= 2) chance += barVibe === 'rowdy' ? 0.05 : 0.02;
 
-  const cap = barVibe === 'rowdy' ? 0.56 : 0.28;
+  const cap = barVibe === 'rowdy' ? 0.18 : 0.065;
   return rng() < Math.min(cap, chance) ? 'midgame' : null;
 }
 

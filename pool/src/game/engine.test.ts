@@ -366,7 +366,7 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
       }),
     ).toBeNull();
 
-    // 2. Classic Pub sparks mid-game on tense moments & end-of-game sore loser, respecting cooldown
+    // 2. Classic Pub keeps fights rare, enforces 12-shot cooldown, and only sparks on lucky rolls
     expect(
       rollBarBrawlTrigger({
         barVibe: 'classic',
@@ -376,9 +376,9 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
         foul: true,
         pocketedCount: 0,
         hotStreak: 0,
-        shotCount: 5,
-        lastBrawlShotCount: 3, // inside 4-shot cooldown
-        rng: () => 0.01,
+        shotCount: 10,
+        lastBrawlShotCount: 4, // inside 12-shot cooldown
+        rng: () => 0.001,
       }),
     ).toBeNull();
 
@@ -390,12 +390,27 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
         isBreakShot: false,
         foul: false,
         pocketedCount: 2,
-        hotStreak: 2,
+        hotStreak: 3,
         shotCount: 6,
         lastBrawlShotCount: 0,
-        rng: () => 0.1,
+        rng: () => 0.04,
       }),
     ).toBe('midgame');
+
+    expect(
+      rollBarBrawlTrigger({
+        barVibe: 'classic',
+        isGameOver: false,
+        playerWonMatch: false,
+        isBreakShot: false,
+        foul: true,
+        pocketedCount: 2,
+        hotStreak: 3,
+        shotCount: 6,
+        lastBrawlShotCount: 0,
+        rng: () => 0.12, // above rare 6.5% cap -> stays normal pool!
+      }),
+    ).toBeNull();
 
     expect(
       rollBarBrawlTrigger({
@@ -408,7 +423,7 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
         hotStreak: 1,
         shotCount: 12,
         lastBrawlShotCount: 11,
-        rng: () => 0.2,
+        rng: () => 0.1,
       }),
     ).toBe('endgame');
 
