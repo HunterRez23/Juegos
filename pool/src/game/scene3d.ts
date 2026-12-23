@@ -23,6 +23,7 @@ import {
   BALL_R,
   CORNER_GAP,
   CUSHION_DEPTH,
+  getTableTheme,
   HEAD_STRING_X,
   PLAY_H,
   PLAY_W,
@@ -139,7 +140,8 @@ export class PoolScene3D {
   private theme: TableTheme;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
 
-  // Theme-reactive table materials
+  // Theme-reactive table materials & shared championship geometry references
+  private heroTableGroup!: THREE.Group;
   private feltMat!: THREE.MeshStandardMaterial;
   private feltBumpTex!: THREE.CanvasTexture;
   private cushionMat!: THREE.MeshStandardMaterial;
@@ -147,6 +149,8 @@ export class PoolScene3D {
   private railWoodMaps!: WoodPbrMaps;
   private hardwareMat!: THREE.MeshStandardMaterial;
   private diamondMat!: THREE.MeshStandardMaterial;
+  private ballSphereGeo!: THREE.SphereGeometry;
+  private ballMaterials = new Map<number, THREE.MeshPhysicalMaterial>();
 
   // Dynamic gameplay meshes
   private ballMeshes = new Map<number, THREE.Mesh>();
@@ -218,9 +222,9 @@ export class PoolScene3D {
 
     this.buildEnvironmentReflections();
     this.buildLighting();
-    this.buildLoungeRoom();
     this.buildPoolTable();
     this.buildBalls();
+    this.buildLoungeRoom();
     this.buildCueStick();
     this.buildAimAndOverlays();
     this.brawlVisuals = new BrawlVisuals3D(this.scene, this.camera);
@@ -615,15 +619,15 @@ export class PoolScene3D {
     const barLightRight = new THREE.PointLight(0xffcf82, 4.2, 11.5, 1.35);
     barLightRight.position.set(2.1, 2.65, -4.9);
 
-    const leftWingLight = new THREE.PointLight(0xfff0d0, 3.8, 10.0, 1.35);
-    leftWingLight.position.set(-5.45, 2.35, -0.35);
-    const rightWingLight = new THREE.PointLight(0xfff0d0, 3.8, 10.0, 1.35);
-    rightWingLight.position.set(5.45, 2.35, -0.35);
+    const leftWingLight = new THREE.PointLight(0xfff2d6, 4.8, 10.5, 1.35);
+    leftWingLight.position.set(-5.45, 2.26, -0.35);
+    const rightWingLight = new THREE.PointLight(0xfff2d6, 4.8, 10.5, 1.35);
+    rightWingLight.position.set(5.45, 2.26, -0.35);
 
-    const frontHallLeft = new THREE.PointLight(0xffdfaa, 3.4, 10.5, 1.35);
-    frontHallLeft.position.set(-4.15, 2.45, 4.45);
-    const frontHallRight = new THREE.PointLight(0xffdfaa, 3.4, 10.5, 1.35);
-    frontHallRight.position.set(4.15, 2.45, 4.45);
+    const frontHallLeft = new THREE.PointLight(0xffe6bc, 4.4, 11.0, 1.35);
+    frontHallLeft.position.set(-4.15, 2.28, 4.45);
+    const frontHallRight = new THREE.PointLight(0xffe6bc, 4.4, 11.0, 1.35);
+    frontHallRight.position.set(4.15, 2.28, 4.45);
 
     this.scene.add(
       barLightLeft,
@@ -636,193 +640,299 @@ export class PoolScene3D {
   }
 
   /**
-   * Builds a lightweight scenic background pool table + overhead 3-shade chandelier + mid-game balls
-   * so the surrounding bar hall feels alive and authentic at 60+ FPS!
+   * Builds a championship-grade scenic neighboring pool table sharing the exact sculpted
+   * slate cutouts, beveled cushions/rails, arched brass castings, leather drop baskets,
+   * turned mahogany legs, HD numbered/striped phenolic balls, spliced cue stick, chalk,
+   * wooden triangle rack & Tiffany-glass 3-dome chandelier as the playable hero table!
    */
   private buildBackgroundPoolTable(opts: {
     x: number;
     z: number;
-    feltColor: number;
-    railColor: number;
+    themeId: TableTheme['id'];
     shadeColor: number;
+    layout: 'nineMid' | 'racked8' | 'endgame8' | 'scatter8';
     roomH: number;
-    seed: number;
     brassMat: THREE.Material;
     shadowMat: THREE.Material;
     rugTex: THREE.Texture;
+    cueButtTex: THREE.Texture;
   }): THREE.Group {
     const g = new THREE.Group();
-    const feltMat = new THREE.MeshStandardMaterial({ color: opts.feltColor, roughness: 0.85 });
-    const woodMat = new THREE.MeshPhysicalMaterial({
-      color: opts.railColor,
-      roughness: 0.32,
-      metalness: 0.04,
-      clearcoat: 0.55,
-      clearcoatRoughness: 0.22,
-    });
-    const pocketMat = new THREE.MeshStandardMaterial({ color: 0x050608, roughness: 0.96 });
-    const shadeMat = new THREE.MeshPhysicalMaterial({
-      color: opts.shadeColor,
-      roughness: 0.18,
-      clearcoat: 0.95,
-      side: THREE.FrontSide,
-    });
-    const shadeInnerMat = new THREE.MeshBasicMaterial({ color: 0xfff3d4, side: THREE.BackSide });
-    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff8e2 });
-    const diamondMat = new THREE.MeshStandardMaterial({ color: 0xf5e8c8, roughness: 0.2, metalness: 0.3 });
+    const theme = getTableTheme(opts.themeId);
 
-    // Subtle woven rug + contact AO shadow grounding the background table onto the hardwood floor!
+    // Full PBR materials matching the hero championship table's craftsmanship!
+    const bgFeltMat = new THREE.MeshStandardMaterial({
+      map: createFeltClothTexture(theme),
+      bumpMap: this.feltBumpTex,
+      bumpScale: 0.0018,
+      roughness: 0.88,
+      metalness: 0.01,
+      envMapIntensity: 0.35,
+    });
+    const bgCushionMat = new THREE.MeshStandardMaterial({
+      color: theme.cushionInner,
+      bumpMap: this.feltBumpTex,
+      bumpScale: 0.0014,
+      roughness: 0.82,
+      metalness: 0.02,
+      envMapIntensity: 0.35,
+    });
+    const bgWoodMaps = createWoodMaps(theme.railWoodMid, theme.railWoodDark, false);
+    const bgRailWoodMat = new THREE.MeshPhysicalMaterial({
+      map: bgWoodMaps.map,
+      bumpMap: bgWoodMaps.bumpMap,
+      bumpScale: 0.0045,
+      roughnessMap: bgWoodMaps.roughnessMap,
+      roughness: 0.36,
+      metalness: 0.04,
+      clearcoat: 0.62,
+      clearcoatRoughness: 0.18,
+      envMapIntensity: 1.05,
+    });
+    const bgHardwareMat = new THREE.MeshStandardMaterial({
+      color: theme.hardwareMetal,
+      roughness: 0.22,
+      metalness: 0.9,
+      envMapIntensity: 1.4,
+    });
+    const bgDiamondMat = new THREE.MeshStandardMaterial({
+      color: theme.diamondInlay,
+      roughness: 0.14,
+      metalness: 0.35,
+      envMapIntensity: 1.2,
+    });
+
+    // Woven Art-Deco area rug + contact AO shadow grounding the table onto the oak floor
     const bgRug = new THREE.Mesh(
-      new THREE.BoxGeometry(3.45, 0.006, 2.2),
-      new THREE.MeshStandardMaterial({ map: opts.rugTex, roughness: 0.94 }),
+      new THREE.BoxGeometry(3.85, 0.007, 2.55),
+      new THREE.MeshStandardMaterial({
+        map: opts.rugTex,
+        roughness: 0.92,
+        metalness: 0.02,
+        envMapIntensity: 0.3,
+      }),
     );
-    bgRug.position.y = 0.003;
+    bgRug.position.y = 0.0035;
     g.add(bgRug);
 
-    const floorShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.25, 2.02), opts.shadowMat);
+    const floorShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.42, 2.18), opts.shadowMat);
     floorShadow.rotation.x = -Math.PI / 2;
     floorShadow.position.y = 0.008;
     g.add(floorShadow);
 
-    // Playing felt + wooden cabinet apron & brass apron inlay strip
-    const slate = new THREE.Mesh(new THREE.BoxGeometry(2.54, 0.04, 1.28), feltMat);
-    slate.position.y = TABLE_Y - 0.015;
-    g.add(slate);
+    // Clone the hero championship table shell (shares all extruded/lathed geometry buffers!)
+    // and re-skin with this table's own luxury felt, cushions, mahogany wood & hardware finish
+    const clonedShell = this.heroTableGroup.clone(true);
+    clonedShell.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      if (obj.material === this.feltMat) obj.material = bgFeltMat;
+      else if (obj.material === this.cushionMat) obj.material = bgCushionMat;
+      else if (obj.material === this.railWoodMat) obj.material = bgRailWoodMat;
+      else if (obj.material === this.hardwareMat) obj.material = bgHardwareMat;
+      else if (obj.material === this.diamondMat) obj.material = bgDiamondMat;
+    });
+    g.add(clonedShell);
 
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.2, 1.48), woodMat);
-    apron.position.y = TABLE_Y - 0.12;
-    const apronTrim = new THREE.Mesh(new THREE.BoxGeometry(2.76, 0.012, 1.5), opts.brassMat);
-    apronTrim.position.y = TABLE_Y - 0.195;
-    g.add(apron, apronTrim);
-
-    // 4 sculpted outer wooden rails + inner cushion strips
-    const longRailGeo = new THREE.BoxGeometry(2.82, 0.056, 0.13);
-    const shortRailGeo = new THREE.BoxGeometry(0.13, 0.056, 1.56);
-    for (const sz of [-0.71, 0.71]) {
-      const r = new THREE.Mesh(longRailGeo, woodMat);
-      r.position.set(0, TABLE_Y + 0.025, sz);
-      g.add(r);
-    }
-    for (const sx of [-1.34, 1.34]) {
-      const r = new THREE.Mesh(shortRailGeo, woodMat);
-      r.position.set(sx, TABLE_Y + 0.025, 0);
-      g.add(r);
-    }
-
-    // 18 gleaming rail diamond sights
-    const dGeo = new THREE.BoxGeometry(0.016, 0.004, 0.016);
-    for (const fx of [-0.94, -0.62, -0.31, 0.31, 0.62, 0.94]) {
-      for (const sz of [-0.71, 0.71]) {
-        const dm = new THREE.Mesh(dGeo, diamondMat);
-        dm.position.set(fx, TABLE_Y + 0.055, sz);
-        dm.rotation.y = Math.PI / 4;
-        g.add(dm);
-      }
-    }
-    for (const fz of [-0.31, 0, 0.31]) {
-      for (const sx of [-1.34, 1.34]) {
-        const dm = new THREE.Mesh(dGeo, diamondMat);
-        dm.position.set(sx, TABLE_Y + 0.055, fz);
-        dm.rotation.y = Math.PI / 4;
-        g.add(dm);
-      }
-    }
-
-    // 6 dark pocket wells + brushed brass corner/side castings
-    const pGeo = new THREE.CylinderGeometry(0.058, 0.058, 0.064, 16);
-    const cornerCastGeo = new THREE.CylinderGeometry(0.095, 0.095, 0.058, 16);
-    for (const [px, pz, isC] of [
-      [-1.29, -0.66, true],
-      [0, -0.68, false],
-      [1.29, -0.66, true],
-      [-1.29, 0.66, true],
-      [0, 0.68, false],
-      [1.29, 0.66, true],
-    ] as [number, number, boolean][]) {
-      const cast = new THREE.Mesh(cornerCastGeo, opts.brassMat);
-      cast.scale.set(isC ? 1 : 0.9, 1, isC ? 1 : 0.78);
-      cast.position.set(px + Math.sign(px) * 0.025, TABLE_Y + 0.026, pz + Math.sign(pz) * 0.025);
-      const pk = new THREE.Mesh(pGeo, pocketMat);
-      pk.position.set(px, TABLE_Y + 0.03, pz);
-      g.add(cast, pk);
-    }
-
-    // 4 turned tapered legs with brass foot ferrules
-    const legGeo = new THREE.CylinderGeometry(0.082, 0.054, TABLE_Y - 0.2, 14);
-    const footGeo = new THREE.CylinderGeometry(0.056, 0.066, 0.055, 14);
-    for (const lx of [-1.14, 1.14]) {
-      for (const lz of [-0.58, 0.58]) {
-        const leg = new THREE.Mesh(legGeo, woodMat);
-        leg.position.set(lx, (TABLE_Y - 0.2) * 0.5, lz);
-        const foot = new THREE.Mesh(footGeo, opts.brassMat);
-        foot.position.set(lx, 0.028, lz);
-        g.add(leg, foot);
-      }
-    }
-
-    // Scattered glossy mid-game billiard balls + contact shadows resting on the felt
-    const ballGeo = new THREE.SphereGeometry(BALL_R_3D, 16, 12);
-    const bShGeo = new THREE.PlaneGeometry(BALL_R_3D * 2.3, BALL_R_3D * 2.3);
+    // Helper: place authentic HD numbered/striped phenolic pool balls with contact AO shadows!
+    const bShGeo = new THREE.PlaneGeometry(BALL_R_3D * 2.5, BALL_R_3D * 2.5);
     bShGeo.rotateX(-Math.PI / 2);
-    const colors = [0xf8f6ee, 0xf5c518, 0x1d4ed8, 0xdc2626, 0x6d28d9, 0xea580c, 0x15803d, 0x111318, 0x881337];
-    let s = opts.seed;
-    const rand = () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 4294967296;
-    };
-    for (let i = 0; i < 9; i += 1) {
-      const bx = (rand() - 0.5) * 2.05;
-      const bz = (rand() - 0.5) * 0.94;
-      const bm = new THREE.Mesh(
-        ballGeo,
-        new THREE.MeshPhysicalMaterial({ color: colors[i % colors.length], roughness: 0.08, clearcoat: 1.0 }),
+    const placeBgBall = (id: number, slateX: number, slateY: number, rotSeed: number) => {
+      const mat = this.ballMaterials.get(id);
+      if (!mat) return;
+      const wPos = slateToWorld(slateX, slateY, BALL_R_3D);
+      const mesh = new THREE.Mesh(this.ballSphereGeo, mat);
+      mesh.position.copy(wPos);
+      mesh.rotation.set(
+        Math.sin(rotSeed * 2.1) * 1.2,
+        rotSeed * 1.7,
+        Math.cos(rotSeed * 1.4) * 1.1,
       );
-      bm.position.set(bx, TABLE_Y + BALL_R_3D, bz);
       const bsh = new THREE.Mesh(bShGeo, opts.shadowMat);
-      bsh.position.set(bx, TABLE_Y + 0.006, bz);
-      g.add(bm, bsh);
+      bsh.position.set(wPos.x, TABLE_Y + 0.0022, wPos.z);
+      g.add(mesh, bsh);
+    };
+
+    // Helper: sculpted 3D wooden triangle rack frame
+    const buildWoodTriangleRack = () => {
+      const rack = new THREE.Group();
+      const sideLen = BALL_R_3D * 10.6;
+      const h = (Math.sqrt(3) / 2) * sideLen;
+      const barMat = new THREE.MeshStandardMaterial({ color: 0x5c331c, roughness: 0.36 });
+      const barGeo = new THREE.BoxGeometry(0.016, 0.036, sideLen + 0.02);
+
+      // 3 sides of an equilateral triangle pointing toward -X (matching rack apex)
+      const v0 = new THREE.Vector2(-h * (2 / 3), 0);
+      const v1 = new THREE.Vector2(h * (1 / 3), -sideLen * 0.5);
+      const v2 = new THREE.Vector2(h * (1 / 3), sideLen * 0.5);
+      for (const [a, b] of [
+        [v0, v1],
+        [v1, v2],
+        [v2, v0],
+      ]) {
+        const bar = new THREE.Mesh(barGeo, barMat);
+        bar.position.set((a.x + b.x) * 0.5, TABLE_Y + 0.018, (a.y + b.y) * 0.5);
+        bar.rotation.y = Math.atan2(b.x - a.x, b.y - a.y);
+        rack.add(bar);
+      }
+      return rack;
+    };
+
+    // Handcrafted realistic billiards storytelling layouts (zero overlaps, real numbered balls!)
+    if (opts.layout === 'racked8') {
+      // Fresh 15-ball 8-ball triangle inside a 3D wooden rack + cue ball ready to break!
+      const rackOrder = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15];
+      const footX = PLAY_W * 0.75;
+      const footY = PLAY_H * 0.5;
+      const dx = BALL_R * Math.sqrt(3) + 0.6;
+      const dy = BALL_R * 2 + 0.6;
+      let idx = 0;
+      for (let col = 0; col < 5; col += 1) {
+        for (let row = 0; row <= col; row += 1) {
+          const id = rackOrder[idx++];
+          placeBgBall(id, footX + col * dx, footY + (row - col * 0.5) * dy, id * 0.9);
+        }
+      }
+      placeBgBall(0, HEAD_STRING_X - 28, PLAY_H * 0.46, 0.3);
+
+      const rackMesh = buildWoodTriangleRack();
+      const centerW = slateToWorld(footX + dx * 2.55, footY, 0);
+      rackMesh.position.set(centerW.x, 0, centerW.z);
+      g.add(rackMesh);
+    } else if (opts.layout === 'nineMid') {
+      // Tense mid-game 9-Ball layout (#3-#9 + cue ball lined up on #3!)
+      const spots: [number, number, number][] = [
+        [0, 325, 290],
+        [3, 520, 210],
+        [4, 745, 360],
+        [5, 845, 165],
+        [6, 610, 405],
+        [7, 420, 110],
+        [8, 885, 310],
+        [9, 690, 245],
+      ];
+      spots.forEach(([id, sx, sy], i) => placeBgBall(id, sx, sy, i + 1.3));
+    } else if (opts.layout === 'endgame8') {
+      // Classic late-game 8-ball battle with 8-ball near center pocket
+      const spots: [number, number, number][] = [
+        [0, 270, 185],
+        [8, 535, 130],
+        [2, 790, 125],
+        [5, 650, 390],
+        [11, 390, 355],
+        [14, 865, 350],
+      ];
+      spots.forEach(([id, sx, sy], i) => placeBgBall(id, sx, sy, i + 4.1));
+
+      // Resting wooden triangle rack placed casually on the far corner felt
+      const rackMesh = buildWoodTriangleRack();
+      const restW = slateToWorld(150, 395, 0);
+      rackMesh.position.set(restW.x, 0, restW.z);
+      rackMesh.rotation.y = 0.42;
+      g.add(rackMesh);
+    } else {
+      // Lively post-break 8-Ball scatter across the slate
+      const spots: [number, number, number][] = [
+        [0, 185, 330],
+        [1, 610, 175],
+        [3, 765, 290],
+        [4, 470, 385],
+        [6, 865, 140],
+        [7, 350, 125],
+        [8, 680, 255],
+        [9, 540, 260],
+        [10, 815, 395],
+        [12, 415, 225],
+        [13, 910, 245],
+        [15, 725, 115],
+      ];
+      spots.forEach(([id, sx, sy], i) => placeBgBall(id, sx, sy, i + 7.2));
     }
 
-    // Resting cue stick & blue chalk cube on the rail
-    const cueStick = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.007, 0.014, 1.38, 10),
-      new THREE.MeshStandardMaterial({ color: 0xdab279, roughness: 0.3 }),
+    // Authentic 2-tone spliced cue stick resting across the beveled rail
+    const cueGroup = new THREE.Group();
+    const shaftMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe6c79c,
+      roughness: 0.24,
+      clearcoat: 0.72,
+    });
+    const buttMat = new THREE.MeshPhysicalMaterial({
+      map: opts.cueButtTex,
+      roughness: 0.22,
+      clearcoat: 0.85,
+    });
+    const tipMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.85 });
+    const ferruleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 });
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0065, 0.0108, 0.78, 12), shaftMat);
+    shaft.position.y = 0.39;
+    const butt = new THREE.Mesh(new THREE.CylinderGeometry(0.0108, 0.0155, 0.68, 12), buttMat);
+    butt.position.y = -0.34;
+    const joint = new THREE.Mesh(new THREE.CylinderGeometry(0.0112, 0.0112, 0.022, 12), opts.brassMat);
+    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.0066, 0.0066, 0.018, 10), ferruleMat);
+    ferrule.position.y = 0.788;
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.0062, 0.0065, 0.009, 10), tipMat);
+    tip.position.y = 0.801;
+    cueGroup.add(shaft, butt, joint, ferrule, tip);
+    cueGroup.rotation.z = Math.PI / 2;
+    cueGroup.rotation.y = opts.layout === 'racked8' ? 0.08 : -0.06;
+    cueGroup.position.set(
+      opts.layout === 'racked8' ? -0.35 : 0.28,
+      TABLE_Y + 0.068,
+      opts.layout === 'endgame8' ? -0.73 : 0.73,
     );
-    cueStick.rotation.z = Math.PI / 2;
-    cueStick.rotation.y = 0.05;
-    cueStick.position.set(0.35, TABLE_Y + 0.065, 0.71);
-    g.add(cueStick);
+    g.add(cueGroup);
 
-    // Matching 3-dome brass billiard lamp fixture hung cleanly overhead
-    const lampBar = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 1.62, 12), opts.brassMat);
+    // Matching 3-Dome Glossy Tiffany-Glass & Brushed-Brass Billiard Chandelier (hero quality!)
+    const shadeMat = new THREE.MeshPhysicalMaterial({
+      color: opts.shadeColor,
+      roughness: 0.16,
+      metalness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      side: THREE.FrontSide,
+    });
+    const shadeInnerMat = new THREE.MeshBasicMaterial({ color: 0xfff3d4, side: THREE.BackSide });
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff8e6 });
+
+    const barY = 2.52;
+    const lampBar = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.72, 16), opts.brassMat);
     lampBar.rotation.z = Math.PI / 2;
-    lampBar.position.y = 2.52;
+    lampBar.position.y = barY;
     g.add(lampBar);
-    for (const rx of [-0.5, 0.5]) {
-      const rodH = opts.roomH - 2.52;
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, rodH, 8), opts.brassMat);
-      rod.position.set(rx, 2.52 + rodH * 0.5, 0);
-      g.add(rod);
+
+    for (const rx of [-0.52, 0.52]) {
+      const rodH = opts.roomH - barY;
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, rodH, 12), opts.brassMat);
+      rod.position.set(rx, barY + rodH * 0.5, 0);
+      const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.038, 0.04, 16), opts.brassMat);
+      canopy.position.set(rx, opts.roomH - 0.02, 0);
+      g.add(rod, canopy);
     }
+
     const bgDomePts = [
-      new THREE.Vector2(0.032, 0.14),
-      new THREE.Vector2(0.09, 0.12),
-      new THREE.Vector2(0.175, 0.065),
-      new THREE.Vector2(0.21, 0),
+      new THREE.Vector2(0.036, 0.15),
+      new THREE.Vector2(0.088, 0.135),
+      new THREE.Vector2(0.155, 0.095),
+      new THREE.Vector2(0.205, 0.04),
+      new THREE.Vector2(0.22, 0),
     ];
-    const bgDomeGeo = new THREE.LatheGeometry(bgDomePts, 24);
-    for (const sx of [-0.7, 0, 0.7]) {
+    const bgDomeGeo = new THREE.LatheGeometry(bgDomePts, 28);
+    for (const sx of [-0.74, 0, 0.74]) {
       const sh = new THREE.Mesh(bgDomeGeo, shadeMat);
-      sh.position.set(sx, 2.35, 0);
+      sh.position.set(sx, barY - 0.17, 0);
       const inner = new THREE.Mesh(bgDomeGeo, shadeInnerMat);
-      inner.scale.setScalar(0.98);
-      inner.position.set(sx, 2.35, 0);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.007, 8, 24), opts.brassMat);
+      inner.scale.setScalar(0.985);
+      inner.position.set(sx, barY - 0.17, 0);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.048, 0.05, 16), opts.brassMat);
+      collar.position.set(sx, barY - 0.015, 0);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.008, 10, 28), opts.brassMat);
       rim.rotation.x = Math.PI / 2;
-      rim.position.set(sx, 2.35, 0);
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 10), bulbMat);
-      b.position.set(sx, 2.41, 0);
-      g.add(sh, inner, rim, b);
+      rim.position.set(sx, barY - 0.17, 0);
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.044, 14, 14), bulbMat);
+      b.position.set(sx, barY - 0.1, 0);
+      g.add(sh, inner, collar, rim, b);
     }
 
     g.position.set(opts.x, 0, opts.z);
@@ -1329,12 +1439,19 @@ export class PoolScene3D {
 
     this.scene.add(barGroup);
 
-    // 5. FOUR GROUNDED SCENIC BACKGROUND POOL TABLES AROUND THE BAR HALL!
-    const bgTables = [
-      { x: -5.45, z: -0.35, feltColor: 0x165a96, railColor: 0x4e2b17, shadeColor: 0x124833, seed: 101 },
-      { x: 5.45, z: -0.35, feltColor: 0x156442, railColor: 0x5c331c, shadeColor: 0x7c2d12, seed: 202 },
-      { x: -4.15, z: 4.45, feltColor: 0x7c1f32, railColor: 0x462214, shadeColor: 0x124833, seed: 303 },
-      { x: 4.15, z: 4.45, feltColor: 0x165a96, railColor: 0x4c2916, shadeColor: 0x854d0e, seed: 404 },
+    // 5. FOUR CHAMPIONSHIP-GRADE NEIGHBORING POOL TABLES AROUND THE BAR HALL!
+    const bgCueButtTex = createCueButtTexture();
+    const bgTables: {
+      x: number;
+      z: number;
+      themeId: TableTheme['id'];
+      shadeColor: number;
+      layout: 'nineMid' | 'racked8' | 'endgame8' | 'scatter8';
+    }[] = [
+      { x: -5.45, z: -0.35, themeId: 'tourBlue', shadeColor: 0x0f5132, layout: 'nineMid' },
+      { x: 5.45, z: -0.35, themeId: 'emerald', shadeColor: 0x7c2d12, layout: 'racked8' },
+      { x: -4.15, z: 4.45, themeId: 'burgundy', shadeColor: 0x0f5132, layout: 'endgame8' },
+      { x: 4.15, z: 4.45, themeId: 'obsidian', shadeColor: 0x854d0e, layout: 'scatter8' },
     ];
     for (const bt of bgTables) {
       this.scene.add(
@@ -1344,6 +1461,7 @@ export class PoolScene3D {
           brassMat,
           shadowMat: furnShadowMat,
           rugTex,
+          cueButtTex: bgCueButtTex,
         }),
       );
     }
@@ -2120,11 +2238,13 @@ export class PoolScene3D {
       }
     }
 
+    this.heroTableGroup = tableGroup;
     this.scene.add(tableGroup);
   }
 
   private buildBalls(): void {
     const sphereGeo = new THREE.SphereGeometry(BALL_R_3D, 36, 28);
+    this.ballSphereGeo = sphereGeo;
     const shadowTex = createContactShadowTexture();
     const shadowGeo = new THREE.PlaneGeometry(BALL_R_3D * 2.55, BALL_R_3D * 2.55);
     shadowGeo.rotateX(-Math.PI / 2);
@@ -2140,6 +2260,7 @@ export class PoolScene3D {
         reflectivity: 0.95,
         envMapIntensity: 1.35,
       });
+      this.ballMaterials.set(id, mat);
       const mesh = new THREE.Mesh(sphereGeo, mat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
