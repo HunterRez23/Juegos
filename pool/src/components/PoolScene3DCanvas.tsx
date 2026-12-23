@@ -217,12 +217,14 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   const [brawlHud, setBrawlHud] = useState<BrawlHudSnapshot | null>(null);
   const [brawlPointerLocked, setBrawlPointerLocked] = useState(false);
   const brawlPointerLockedRef = useRef(false);
+  const wantBrawlPointerLockRef = useRef(false);
   const brawlBlockingRef = useRef(false);
   const brawlLeftDownPosRef = useRef<Vec2 | null>(null);
   const brawlLeftDraggedRef = useRef(false);
   const lastBrawlHudSyncRef = useRef(0);
 
   const requestBrawlPointerLock = useCallback(() => {
+    wantBrawlPointerLockRef.current = true;
     const canvas = canvasRef.current;
     if (!canvas || typeof document === 'undefined' || document.pointerLockElement === canvas) {
       return;
@@ -238,6 +240,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   }, []);
 
   const exitBrawlPointerLock = useCallback(() => {
+    wantBrawlPointerLockRef.current = false;
     if (typeof document === 'undefined' || !document.pointerLockElement) return;
     try {
       document.exitPointerLock?.();
@@ -315,8 +318,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       (match.mode !== 'ai' || match.currentPlayer === 1);
     setPowerBarInteractive(humanCanShoot);
     if (match.phase === 'brawling') {
+      wantBrawlPointerLockRef.current = true;
       requestBrawlPointerLock();
-    } else if (brawlPointerLockedRef.current) {
+    } else if (!wantBrawlPointerLockRef.current && brawlPointerLockedRef.current) {
       exitBrawlPointerLock();
     }
   }, [match, placingCueMode, requestBrawlPointerLock, exitBrawlPointerLock]);
@@ -330,7 +334,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         document.pointerLockElement === canvasRef.current;
       brawlPointerLockedRef.current = locked;
       setBrawlPointerLocked(locked);
-      if (locked && matchRef.current.phase !== 'brawling') {
+      if (locked && !wantBrawlPointerLockRef.current && matchRef.current.phase !== 'brawling') {
         exitBrawlPointerLock();
       }
     };
@@ -351,6 +355,10 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     const onWindowMouseUp = (e: MouseEvent) => {
       if (e.button === 2 && brawlBlockingRef.current) {
         brawlBlockingRef.current = false;
+      }
+      if (e.button === 0 && matchRef.current.phase === 'brawling' && isWalkLookingRef.current) {
+        isWalkLookingRef.current = false;
+        lastClientPosRef.current = null;
       }
     };
 
@@ -1482,7 +1490,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     if (!s3d || !canvas) return;
     const rect = canvas.getBoundingClientRect();
 
-    // 0. BAR BRAWL Controls: Lock mouse into true FPS look, Right-Click = Block/Parry, Left-Click = Punch/Use/Throw!
+    // 0. BAR BRAWL Controls: Lock mouse into true FPS look (NEVER call setPointerCapture during brawling —
+    //    Chromium cancels requestPointerLock if pointer capture is set on the same pointerdown event!)
     if (matchRef.current.phase === 'brawling' && brawlRef.current) {
       const brawl = brawlRef.current;
       const wasLocked = brawlPointerLockedRef.current;
@@ -1490,13 +1499,11 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         requestBrawlPointerLock();
       }
       if (e.button === 2) {
-        if (!wasLocked) e.currentTarget.setPointerCapture(e.pointerId);
         brawlBlockingRef.current = true;
         return;
       }
       if (e.button === 0) {
         if (!wasLocked) {
-          e.currentTarget.setPointerCapture(e.pointerId);
           isWalkLookingRef.current = true;
           lastClientPosRef.current = { x: e.clientX, y: e.clientY };
           brawlLeftDownPosRef.current = { x: e.clientX, y: e.clientY };
@@ -1785,6 +1792,11 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
         <canvas
           ref={canvasRef}
           className={`pool-canvas-3d ${placingCueMode || hoveringMovableCue ? 'is-bih' : ''}`}
+          onClick={() => {
+            if (matchRef.current.phase === 'brawling' && !brawlPointerLockedRef.current) {
+              requestBrawlPointerLock();
+            }
+          }}
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
           onPointerUp={handlePointerUp}
