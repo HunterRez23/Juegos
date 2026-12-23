@@ -211,6 +211,9 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   const placingCueModeRef = useRef(false);
   const [hoveringMovableCue, setHoveringMovableCue] = useState(false);
   const [isDraggingCueUi, setIsDraggingCueUi] = useState(false);
+  // Virtual screen cursor position while holding Left-Click to drag the cue ball during FPS mouse lock
+  const lockedDragPosRef = useRef<Vec2 | null>(null);
+  const lockedDragCursorElRef = useRef<HTMLDivElement | null>(null);
 
   // Post-shot camera transition guard so rising into Full-Table Walk isn't overwritten by faceCueBallInWalk
   const suppressAimToWalkFaceCueRef = useRef(false);
@@ -361,6 +364,27 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       // Ignore occasional pointer-lock warp spikes (>300px single-event jump)
       if (Math.abs(e.movementX) > 300 || Math.abs(e.movementY) > 300) return;
 
+      // While holding Left-Click to drag the cue ball, keep camera STEADY and move a virtual drag cursor
+      // 1:1 across the table (exactly like unlocked drag!) while WASD + Shift + Q/E still walk & turn!
+      if (!inBrawl && isDraggingCueRef.current && lockedDragPosRef.current && canvasRef.current) {
+        const rect = canvasRef.current.getBoundingClientRect();
+        const nx = Math.max(
+          rect.left + 8,
+          Math.min(rect.right - 8, lockedDragPosRef.current.x + e.movementX),
+        );
+        const ny = Math.max(
+          rect.top + 8,
+          Math.min(rect.bottom - 8, lockedDragPosRef.current.y + e.movementY),
+        );
+        lockedDragPosRef.current = { x: nx, y: ny };
+        if (lockedDragCursorElRef.current) {
+          const ox = nx - (rect.left + rect.width * 0.5);
+          const oy = ny - (rect.top + rect.height * 0.5);
+          lockedDragCursorElRef.current.style.transform = `translate3d(${ox}px, ${oy}px, 0)`;
+        }
+        return;
+      }
+
       s3d.cancelShotStandBlend();
       s3d.camRig.walkYaw -= e.movementX * 0.0026;
       const minPitch = inBrawl ? -0.65 : -1.18;
@@ -377,6 +401,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       if (e.button === 0) {
         if (isDraggingCueRef.current) {
           isDraggingCueRef.current = false;
+          lockedDragPosRef.current = null;
           setIsDraggingCueUi(false);
         }
         if (isWalkLookingRef.current) {
@@ -522,6 +547,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     setPlacingCueMode(false);
     setHoveringMovableCue(false);
     setIsDraggingCueUi(false);
+    lockedDragPosRef.current = null;
     suppressAimToWalkFaceCueRef.current = false;
     brawlRef.current = null;
     brawlBlockingRef.current = false;
@@ -678,6 +704,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       isWalkLookingRef.current = false;
       isAimDraggingRef.current = false;
       isDraggingCueRef.current = false;
+      lockedDragPosRef.current = null;
       setIsDraggingCueUi(false);
       isPullingRef.current = false;
       brawlBlockingRef.current = false;
@@ -1227,15 +1254,17 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
       const bihActive = draggingCue && canMoveCueNow;
       const bihBehindLine = m.isBreakShot ? true : m.behindHeadString;
 
-      // Continuously re-project cue ball while holding/dragging it (works BOTH mouse-locked via center reticle
-      // AND unlocked via cursor!) as you look 360° or walk/run (WASD + Shift) around the entire table!
+      // Continuously re-project cue ball while holding/dragging it:
+      // - When mouse-locked, projects our steady-camera virtual drag cursor (`lockedDragPosRef`) onto the felt
+      // - When unlocked, projects the live pointer (`hoverClientPosRef`) onto the felt
+      // Works seamlessly while walking/running (`WASD` + `Shift`) or turning (`Q`/`E`) around the table!
       if (bihActive && !isWalkLookingRef.current && canvasRef.current) {
         const rect = canvasRef.current.getBoundingClientRect();
         const projX = fpsPointerLockedRef.current
-          ? rect.left + rect.width * 0.5
+          ? lockedDragPosRef.current?.x
           : hoverClientPosRef.current?.x;
         const projY = fpsPointerLockedRef.current
-          ? rect.top + rect.height * 0.5
+          ? lockedDragPosRef.current?.y
           : hoverClientPosRef.current?.y;
         if (projX !== undefined && projY !== undefined) {
           const pt = s3d.screenToSlate(projX, projY, rect);
@@ -1331,6 +1360,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
                 r.left + r.width * 0.5,
                 r.top + r.height * 0.5,
                 r,
+                2.3,
               );
               setHoveringMovableCue((prev) => (prev === overCue ? prev : overCue));
             }
@@ -1636,43 +1666,23 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     const activeClientX = fpsPointerLockedRef.current ? rect.left + rect.width * 0.5 : e.clientX;
     const activeClientY = fpsPointerLockedRef.current ? rect.top + rect.height * 0.5 : e.clientY;
 
-    // 2. Direct 3D Grab & Drag Cue Ball (works IDENTICALLY when mouse-locked via center reticle AND unlocked!)
-    //    Hold Left-Click to carry/slide cue ball while looking 360° or walking (WASD), release to drop cleanly!
-    if (canMoveCueBall) {
-      const hitCue = s3d.hitsCueBall(activeClientX, activeClientY, rect);
-      const feltPt = fpsPointerLockedRef.current ? getSlateHit(activeClientX, activeClientY) : null;
-      const aimedAtFelt = Boolean(
-        feltPt &&
-          feltPt.x >= -24 &&
-          feltPt.x <= 1024 &&
-          feltPt.y >= -24 &&
-          feltPt.y <= PLAY_H + 24,
-      );
-
-      if (hitCue || aimedAtFelt) {
-        if (!fpsPointerLockedRef.current) {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }
-        isDraggingCueRef.current = true;
-        setIsDraggingCueUi(true);
-        const cue = ballsRef.current.find((b) => b.id === 0);
-        if (cue) {
-          if (hitCue || !feltPt) {
-            bihPreviewRef.current = { x: cue.x, y: cue.y };
-          } else {
-            const behindLine = match.isBreakShot ? true : match.behindHeadString;
-            const maxX = behindLine ? HEAD_STRING_X - BALL_R * 0.2 : 1000 - BALL_R - 2;
-            const cx = Math.max(BALL_R + 2, Math.min(maxX, feltPt.x));
-            const cy = Math.max(BALL_R + 2, Math.min(PLAY_H - BALL_R - 2, feltPt.y));
-            bihPreviewRef.current = { x: cx, y: cy };
-            if (isValidCueBallPlacement(ballsRef.current, cx, cy, behindLine)) {
-              cue.x = cx;
-              cue.y = cy;
-            }
-          }
-        }
-        return;
+    // 2. Direct 3D Grab & Drag Cue Ball (works IDENTICALLY when mouse-locked AND unlocked!)
+    //    Point at the cue ball & hold Left-Click: camera holds steady so your mouse drags the ball
+    //    smoothly 1:1 across the table while you can STILL walk/run (WASD + Shift) & turn (Q/E)!
+    if (
+      canMoveCueBall &&
+      s3d.hitsCueBall(activeClientX, activeClientY, rect, fpsPointerLockedRef.current ? 2.3 : 1.65)
+    ) {
+      if (!fpsPointerLockedRef.current) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } else {
+        lockedDragPosRef.current = { x: activeClientX, y: activeClientY };
       }
+      isDraggingCueRef.current = true;
+      setIsDraggingCueUi(true);
+      const cue = ballsRef.current.find((b) => b.id === 0);
+      if (cue) bihPreviewRef.current = { x: cue.x, y: cue.y };
+      return;
     }
 
     // 3. Direct 3D Click on a Pocket when on the 8-Ball -> Call Pocket! (Works both locked & unlocked!)
@@ -1752,6 +1762,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
 
     if (isDraggingCueRef.current) {
       isDraggingCueRef.current = false;
+      lockedDragPosRef.current = null;
       setIsDraggingCueUi(false);
       const cue = ballsRef.current.find((b) => b.id === 0);
       const s3d = scene3dRef.current;
@@ -1915,14 +1926,17 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           onContextMenu={(e) => e.preventDefault()}
         />
 
-        {/* Subtle FPS center reticle dot when mouse-locked in Walk 3D (glows cyan on cue ball / emerald while carrying!) */}
-        {fpsPointerLocked && match.phase !== 'brawling' && cameraMode === 'walk' && (
+        {/* Subtle FPS center reticle dot when mouse-locked in Walk 3D (glows cyan when aimed at cue ball!) */}
+        {fpsPointerLocked && match.phase !== 'brawling' && cameraMode === 'walk' && !isDraggingCueUi && (
           <div
-            className={`walk-fps-reticle ${
-              isDraggingCueUi ? 'is-carrying' : canMoveCueBall && hoveringMovableCue ? 'is-grab' : ''
-            }`}
+            className={`walk-fps-reticle ${canMoveCueBall && hoveringMovableCue ? 'is-grab' : ''}`}
             aria-hidden="true"
           />
+        )}
+
+        {/* Steady-camera virtual grab cursor shown while holding Left-Click to drag the cue ball while mouse-locked */}
+        {fpsPointerLocked && isDraggingCueUi && (
+          <div ref={lockedDragCursorElRef} className="locked-drag-cursor" aria-hidden="true" />
         )}
 
         {/* Active 3D Bar Brawl Arcade HUD Overlay */}
@@ -1964,7 +1978,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
                   <span>
                     {match.ballInHand
                       ? fpsPointerLocked
-                        ? 'Ball-in-Hand · Hold Left-Click on Ball/Felt to Move & Release · F/R-Click Aim'
+                        ? 'Ball-in-Hand · Look at Cue Ball, Hold Left-Click to Drag (WASD Walk) · F/R-Click Aim'
                         : 'Ball-in-Hand · Hold & Drag Cue Ball to Move, or Press F to Aim'
                       : walkReachInfo.isBridge
                       ? 'Bridge Reach Ready · Press F or Right-Click to Aim'

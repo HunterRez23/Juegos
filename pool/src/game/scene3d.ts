@@ -322,7 +322,12 @@ export class PoolScene3D {
     return worldToSlate(hit);
   }
 
-  public hitsCueBall(clientX: number, clientY: number, canvasRect: DOMRect): boolean {
+  public hitsCueBall(
+    clientX: number,
+    clientY: number,
+    canvasRect: DOMRect,
+    slateHitMult = 1.65,
+  ): boolean {
     const cueMesh = this.ballMeshes.get(0);
     if (!cueMesh || !cueMesh.visible) return false;
     const ndcX = ((clientX - canvasRect.left) / canvasRect.width) * 2 - 1;
@@ -334,7 +339,7 @@ export class PoolScene3D {
     if (!this.raycaster.ray.intersectPlane(this.feltPlane, hit)) return false;
     const slateHit = worldToSlate(hit);
     const cueSlate = worldToSlate(cueMesh.position);
-    return Math.hypot(slateHit.x - cueSlate.x, slateHit.y - cueSlate.y) < BALL_R * 1.65;
+    return Math.hypot(slateHit.x - cueSlate.x, slateHit.y - cueSlate.y) < BALL_R * slateHitMult;
   }
 
   public moveWalkPlayer(

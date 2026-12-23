@@ -1379,12 +1379,21 @@ button {
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.75);
 }
 
-.walk-fps-reticle.is-carrying {
+.locked-drag-cursor {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   width: 18px;
   height: 18px;
-  background: rgba(52, 211, 153, 0.28);
+  margin-left: -9px;
+  margin-top: -9px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.3);
   border: 2px solid #34d399;
   box-shadow: 0 0 14px rgba(52, 211, 153, 0.85);
+  pointer-events: none;
+  z-index: 16;
+  will-change: transform;
 }
 
 /* =========================================================
