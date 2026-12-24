@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Crosshair, Footprints, Move, Swords } from 'lucide-react';
+import { AlertCircle, Crosshair, Footprints, Move, Music, Swords } from 'lucide-react';
 import { AiShotPlan, computeAiShot } from '../game/ai';
 import { computeAimPrediction } from '../game/aiming';
 import { billiardAudio } from '../game/audio';
@@ -14,6 +14,7 @@ import {
   stepBrawlSimulation,
   triggerPlayerBrawlAction,
 } from '../game/brawl';
+import { CueSkinDef, getJukeboxTrack, JukeboxTrackId } from '../game/progression';
 import { BrawlHudOverlay } from './BrawlHudOverlay';
 import {
   areBallsMoving,
@@ -60,6 +61,8 @@ interface PoolScene3DCanvasProps {
   match: PoolMatchState;
   spin: CueSpin;
   themeId: TableThemeId;
+  cueSkin: CueSkinDef;
+  jukeboxTrack: JukeboxTrackId;
   aimGuideLevel: AimGuideLevel;
   rackVersion: number;
   cameraMode: CameraMode3D;
@@ -75,6 +78,12 @@ interface PoolScene3DCanvasProps {
   onResetSpin: () => void;
   onProvokeBrawl: () => void;
   onFinishBrawl: (result: BrawlResultSummary) => void;
+  onCycleJukebox: () => void;
+  onEarnCash: (
+    amount: number,
+    reason: string,
+    stats?: { pots?: number; rackWins?: number; brawlWins?: number },
+  ) => void;
 }
 
 interface PendingStroke {
@@ -100,6 +109,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   match,
   spin,
   themeId,
+  cueSkin,
+  jukeboxTrack,
   aimGuideLevel,
   rackVersion,
   cameraMode,
@@ -115,6 +126,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   onResetSpin,
   onProvokeBrawl,
   onFinishBrawl,
+  onCycleJukebox,
+  onEarnCash,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -124,6 +137,11 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
   const spinRef = useRef(spin);
   const aimGuideLevelRef = useRef(aimGuideLevel);
   const cameraModeRef = useRef<CameraMode3D>(cameraMode);
+  const jukeboxTrackRef = useRef<JukeboxTrackId>(jukeboxTrack);
+  jukeboxTrackRef.current = jukeboxTrack;
+  const cueSkinRef = useRef<CueSkinDef>(cueSkin);
+  cueSkinRef.current = cueSkin;
+  const [nearJukebox, setNearJukebox] = useState(false);
 
   // Aiming & cue stroke state (aimAngleRef shared with 2D view!)
   const visualAngleRef = useRef(aimAngleRef.current);
@@ -563,10 +581,14 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     }
   }, [rackVersion, ballsRef, setPowerUi, aimAngleRef, aiPlanRef, onCameraModeChange]);
 
-  // Live theme switch on 3D table
+  // Live theme & custom Pro Shop cue skin switch on 3D table
   useEffect(() => {
     scene3dRef.current?.setTheme(getTableTheme(themeId));
   }, [themeId]);
+
+  useEffect(() => {
+    scene3dRef.current?.setCueSkin(cueSkin);
+  }, [cueSkin]);
 
   const beginCueStroke = useCallback(
     (angle: number, power: number, shotSpin: CueSpin, calledPocketOverride?: number | null) => {
@@ -778,6 +800,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     if (!canvas || !container) return;
 
     const s3d = new PoolScene3D(canvas, getTableTheme(themeId));
+    s3d.setCueSkin(cueSkinRef.current);
     s3d.camRig.mode = cameraModeRef.current;
     s3d.resetBallOrientations(ballsRef.current);
     const cbInit = ballsRef.current.find((b) => b.id === 0);
@@ -1028,6 +1051,13 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
 
             const nextStreak =
               tel.pocketedIds.length > 0 && !tel.cueBallScratched ? m.hotStreak + 1 : 0;
+            if (tel.pocketedIds.length > 0 && !tel.cueBallScratched) {
+              onEarnCash(
+                tel.pocketedIds.length * 15,
+                `Pocketed #${tel.pocketedIds.join(', #')}`,
+                { pots: tel.pocketedIds.length },
+              );
+            }
             const brawlSpark = rollBarBrawlTrigger({
               barVibe: m.barVibe,
               isGameOver: false,
@@ -1125,6 +1155,22 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
               !outcome.foul && tel.pocketedIds.length > 0 && outcome.keepTurn
                 ? m.hotStreak + 1
                 : 0;
+            // Award Bar Cash for human pots & rack victories!
+            const wasHumanShooter = m.mode !== 'ai' || m.currentPlayer === 1;
+            if (outcome.winner === 1) {
+              const winReward = m.isBreakShot ? 160 : 120;
+              onEarnCash(
+                winReward,
+                m.isBreakShot ? 'Golden Break Victory!' : 'Rack Victory!',
+                { pots: tel.pocketedIds.length, rackWins: 1 },
+              );
+            } else if (wasHumanShooter && !outcome.foul && tel.pocketedIds.length > 0) {
+              onEarnCash(
+                tel.pocketedIds.length * 15,
+                `Pocketed #${tel.pocketedIds.join(', #')}`,
+                { pots: tel.pocketedIds.length },
+              );
+            }
             const brawlSpark = rollBarBrawlTrigger({
               barVibe: m.barVibe,
               isGameOver: outcome.winner !== null,
@@ -1353,6 +1399,8 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
                 ? prev
                 : { atTable, isBridge, railDistM },
             );
+            const isNearJb = s3d.getDistanceToJukebox() < 2.75;
+            setNearJukebox((prev) => (prev === isNearJb ? prev : isNearJb));
             // Highlight center FPS reticle in cyan when aimed at a movable cue ball (Break or Ball-in-Hand)!
             if (fpsPointerLockedRef.current && canMoveCueNow && canvasRef.current) {
               const r = canvasRef.current.getBoundingClientRect();
@@ -1414,6 +1462,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
           showPocketCallPrompt: onEightNow && m.calledPocketId === null,
         },
         brawl: brawlRef.current,
+        jukeboxTrack: jukeboxTrackRef.current,
         isShooting: m.phase === 'shooting',
         dt: rawDt,
         timeSec: now / 1000,
@@ -1435,6 +1484,7 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
     beginCueStroke,
     handleBrawlEvents,
     onCameraModeChange,
+    onEarnCash,
     onFinishBrawl,
     onMatchUpdate,
     onResetSpin,
@@ -2049,6 +2099,19 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
                 <Swords size={14} />
                 <span>Provoke</span>
                 <kbd>T</kbd>
+              </button>
+            )}
+
+            {nearJukebox && cameraMode === 'walk' && (
+              <button
+                type="button"
+                className="jukebox-near-pill"
+                onClick={onCycleJukebox}
+                title="Switch pub Jukebox music track [J]"
+              >
+                <Music size={14} />
+                <span>Jukebox: {getJukeboxTrack(jukeboxTrack).title}</span>
+                <kbd>J</kbd>
               </button>
             )}
           </div>

@@ -3,6 +3,7 @@ import { AiShotPlan, computeAiShot } from '../game/ai';
 import { computeAimPrediction } from '../game/aiming';
 import { billiardAudio } from '../game/audio';
 import { rollBarBrawlTrigger } from '../game/brawl';
+import { CueSkinDef } from '../game/progression';
 import {
   areBallsMoving,
   createEmptyShotTelemetry,
@@ -44,6 +45,7 @@ interface PoolTableCanvasProps {
   match: PoolMatchState;
   spin: CueSpin;
   themeId: TableThemeId;
+  cueSkin: CueSkinDef;
   aimGuideLevel: AimGuideLevel;
   rackVersion: number;
   aimAngleRef: React.MutableRefObject<number>;
@@ -54,6 +56,11 @@ interface PoolTableCanvasProps {
   onSyncBallsUi: (balls: BallState[]) => void;
   onMatchUpdate: (updater: (prev: PoolMatchState) => PoolMatchState) => void;
   onResetSpin: () => void;
+  onEarnCash: (
+    amount: number,
+    reason: string,
+    stats?: { pots?: number; rackWins?: number; brawlWins?: number },
+  ) => void;
 }
 
 interface PendingStroke {
@@ -79,6 +86,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   match,
   spin,
   themeId,
+  cueSkin,
   aimGuideLevel,
   rackVersion,
   aimAngleRef,
@@ -89,6 +97,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   onSyncBallsUi,
   onMatchUpdate,
   onResetSpin,
+  onEarnCash,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -98,6 +107,8 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   const matchRef = useRef(match);
   const spinRef = useRef(spin);
   const aimGuideLevelRef = useRef(aimGuideLevel);
+  const cueSkinRef = useRef(cueSkin);
+  cueSkinRef.current = cueSkin;
 
   // Smoothly interpolated visual angle synchronized with shared aimAngleRef
   const visualAngleRef = useRef(aimAngleRef.current);
@@ -183,6 +194,12 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
       rendererRef.current.setTheme(getTableTheme(themeId));
     }
   }, [themeId]);
+
+  useEffect(() => {
+    if (rendererRef.current) {
+      rendererRef.current.setCueSkin(cueSkin);
+    }
+  }, [cueSkin]);
 
   const clientToSlate = useCallback((clientX: number, clientY: number): Vec2 | null => {
     const canvas = canvasRef.current;
@@ -370,6 +387,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
     if (!rendererRef.current) {
       rendererRef.current = new PoolRenderer(getTableTheme(themeId));
     }
+    rendererRef.current.setCueSkin(cueSkinRef.current);
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
@@ -562,6 +580,13 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
             onResetSpin();
             const nextStreak =
               tel.pocketedIds.length > 0 && !tel.cueBallScratched ? m.hotStreak + 1 : 0;
+            if (tel.pocketedIds.length > 0 && !tel.cueBallScratched) {
+              onEarnCash(
+                tel.pocketedIds.length * 15,
+                `Pocketed #${tel.pocketedIds.join(', #')}`,
+                { pots: tel.pocketedIds.length },
+              );
+            }
             const brawlSpark = rollBarBrawlTrigger({
               barVibe: m.barVibe,
               isGameOver: false,
@@ -652,6 +677,21 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
               !outcome.foul && tel.pocketedIds.length > 0 && outcome.keepTurn
                 ? m.hotStreak + 1
                 : 0;
+            const wasHumanShooter = m.mode !== 'ai' || m.currentPlayer === 1;
+            if (outcome.winner === 1) {
+              const winReward = m.isBreakShot ? 160 : 120;
+              onEarnCash(
+                winReward,
+                m.isBreakShot ? 'Golden Break Victory!' : 'Rack Victory!',
+                { pots: tel.pocketedIds.length, rackWins: 1 },
+              );
+            } else if (wasHumanShooter && !outcome.foul && tel.pocketedIds.length > 0) {
+              onEarnCash(
+                tel.pocketedIds.length * 15,
+                `Pocketed #${tel.pocketedIds.join(', #')}`,
+                { pots: tel.pocketedIds.length },
+              );
+            }
             const brawlSpark = rollBarBrawlTrigger({
               barVibe: m.barVibe,
               isGameOver: outcome.winner !== null,
@@ -794,6 +834,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   }, [
     ballsRef,
     beginCueStroke,
+    onEarnCash,
     onMatchUpdate,
     onResetSpin,
     onSyncBallsUi,

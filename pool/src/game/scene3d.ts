@@ -19,6 +19,8 @@ import {
 import { BrawlEvent, BrawlSessionState } from './brawl';
 import { BrawlVisuals3D } from './brawlVisuals3d';
 import { resolveLoungeFloorPos } from './loungeBounds';
+import { LoungeLife3D } from './loungeLife3d';
+import { CueSkinDef, JukeboxTrackId } from './progression';
 import {
   BALL_R,
   CORNER_GAP,
@@ -158,6 +160,13 @@ export class PoolScene3D {
   private ballQuats = new Map<number, THREE.Quaternion>();
   private cueGroup!: THREE.Group;
   private cueMaterials: THREE.Material[] = [];
+  private cueTipMat!: THREE.MeshStandardMaterial;
+  private cueFerruleMat!: THREE.MeshPhysicalMaterial;
+  private cueShaftMat!: THREE.MeshPhysicalMaterial;
+  private cueJointMat!: THREE.MeshStandardMaterial;
+  private cueButtMat!: THREE.MeshPhysicalMaterial;
+  private cueCapMat!: THREE.MeshStandardMaterial;
+  private defaultCueButtTex!: THREE.CanvasTexture;
 
   // 3D Aiming Beams (real 3D cylinders instead of 1px WebGL lines!) & 3D Glass Ghost Ball
   private aimCueBeam!: THREE.Mesh;
@@ -185,6 +194,7 @@ export class PoolScene3D {
   private shakeStrength = 0;
   private shotStandBlend = 0;
   private brawlVisuals!: BrawlVisuals3D;
+  private loungeLife!: LoungeLife3D;
 
   public readonly camRig: CameraRigState = {
     mode: 'walk',
@@ -228,6 +238,7 @@ export class PoolScene3D {
     this.buildCueStick();
     this.buildAimAndOverlays();
     this.brawlVisuals = new BrawlVisuals3D(this.scene, this.camera);
+    this.loungeLife = new LoungeLife3D(this.scene);
   }
 
   public resize(width: number, height: number): void {
@@ -240,6 +251,78 @@ export class PoolScene3D {
 
   public triggerImpactShake(intensity01: number): void {
     this.shakeStrength = Math.max(this.shakeStrength, Math.min(1, intensity01) * 0.018);
+  }
+
+  public setCueSkin(skin: CueSkinDef): void {
+    this.cueTipMat.color.set(skin.tipHex);
+    this.cueFerruleMat.color.set(skin.ferruleHex);
+    this.cueShaftMat.color.set(skin.shaftMid);
+    this.cueShaftMat.metalness = skin.metalness ? skin.metalness * 0.45 : 0.04;
+    this.cueJointMat.color.set(skin.jointHex);
+    this.cueCapMat.color.set(skin.capHex);
+
+    if (skin.id === 'house') {
+      this.cueButtMat.map = this.defaultCueButtTex;
+      this.cueButtMat.color.set('#ffffff');
+      this.cueButtMat.metalness = 0.05;
+      this.cueButtMat.emissive.setHex(0x000000);
+      this.cueButtMat.emissiveIntensity = 0;
+    } else {
+      // Procedural sleek spliced custom butt canvas matching this skin's exact finish & inlays!
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 512;
+      const ctx = c.getContext('2d')!;
+      const bg = ctx.createLinearGradient(0, 0, 0, 512);
+      bg.addColorStop(0, skin.buttSecondary);
+      bg.addColorStop(0.5, skin.buttPrimary);
+      bg.addColorStop(1, skin.buttSecondary);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 256, 512);
+
+      // 4 crisp spliced spear points around circumference
+      ctx.fillStyle = skin.inlayHex;
+      for (let i = 0; i < 4; i += 1) {
+        const cx = 32 + i * 64;
+        ctx.beginPath();
+        ctx.moveTo(cx - 18, 0);
+        ctx.lineTo(cx, 165);
+        ctx.lineTo(cx + 18, 0);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Accent ring trims & textured sport wrap zone
+      ctx.fillStyle = skin.inlayHex;
+      ctx.fillRect(0, 198, 256, 8);
+      ctx.fillRect(0, 412, 256, 8);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.fillRect(0, 208, 256, 202);
+      for (let y = 212; y < 408; y += 6) {
+        ctx.fillStyle = y % 12 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.12)';
+        ctx.fillRect(0, y, 256, 3);
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      if (this.cueButtMat.map && this.cueButtMat.map !== this.defaultCueButtTex) {
+        this.cueButtMat.map.dispose();
+      }
+      this.cueButtMat.map = tex;
+      this.cueButtMat.color.set('#ffffff');
+      this.cueButtMat.metalness = skin.metalness ?? 0.12;
+      if (skin.emissiveHex) {
+        this.cueButtMat.emissive.set(skin.emissiveHex);
+        this.cueButtMat.emissiveIntensity = 0.35;
+      } else {
+        this.cueButtMat.emissive.setHex(0x000000);
+        this.cueButtMat.emissiveIntensity = 0;
+      }
+    }
+    this.cueButtMat.needsUpdate = true;
+  }
+
+  public getDistanceToJukebox(): number {
+    return this.loungeLife.getDistanceToJukebox(this.camRig.walkPos.x, this.camRig.walkPos.z);
   }
 
   public setTheme(theme: TableTheme): void {
@@ -1440,7 +1523,31 @@ export class PoolScene3D {
       new THREE.MeshBasicMaterial({ map: signTex }),
     );
     signMesh.position.set(0, 2.86, -6.69);
-    barGroup.add(signFrame, signMesh);
+
+    // Subtle soft additive neon bloom halo radiating warm amber glow across the brick wall!
+    const bloomC = document.createElement('canvas');
+    bloomC.width = 256;
+    bloomC.height = 128;
+    const bctx = bloomC.getContext('2d')!;
+    const bgrad = bctx.createRadialGradient(128, 64, 12, 128, 64, 124);
+    bgrad.addColorStop(0, 'rgba(251, 191, 36, 0.62)');
+    bgrad.addColorStop(0.55, 'rgba(245, 158, 11, 0.16)');
+    bgrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    bctx.fillStyle = bgrad;
+    bctx.fillRect(0, 0, 256, 128);
+    const bloomTex = new THREE.CanvasTexture(bloomC);
+    const signHalo = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.55, 1.35),
+      new THREE.MeshBasicMaterial({
+        map: bloomTex,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    signHalo.position.set(0, 2.86, -6.67);
+    barGroup.add(signFrame, signMesh, signHalo);
 
     this.scene.add(barGroup);
 
@@ -1743,6 +1850,7 @@ export class PoolScene3D {
     dartBoard.position.set(roomW / 2 - 0.09, 1.85, -1.8);
     this.scene.add(dartCabinet, dartBoard);
 
+    const posterLoader = new THREE.TextureLoader();
     const addFramedPoster = (
       x: number,
       z: number,
@@ -1751,25 +1859,56 @@ export class PoolScene3D {
       subtitle: string,
       accent: string,
       ballNum: string,
+      artUrl: string,
     ) => {
       const g = new THREE.Group();
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.96, 0.04), brassMat);
-      const art = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.66, 0.88),
-        new THREE.MeshStandardMaterial({
-          map: createClubPosterTexture(title, subtitle, accent, ballNum),
-          roughness: 0.35,
-          metalness: 0.05,
-        }),
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.98, 1.28, 0.045), brassMat);
+      const artMat = new THREE.MeshStandardMaterial({
+        map: createClubPosterTexture(title, subtitle, accent, ballNum),
+        roughness: 0.34,
+        metalness: 0.04,
+      });
+      // Load bespoke high-res vintage Art-Deco poster artwork cleanly over fallback!
+      posterLoader.load(
+        artUrl,
+        (loadedTex) => {
+          loadedTex.colorSpace = THREE.SRGBColorSpace;
+          loadedTex.anisotropy = 4;
+          artMat.map = loadedTex;
+          artMat.needsUpdate = true;
+        },
+        undefined,
+        () => {
+          // Keep procedural club poster fallback if offline or asset unavailable
+        },
       );
-      art.position.z = 0.022;
+      const art = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 1.18), artMat);
+      art.position.z = 0.025;
       g.add(frame, art);
-      g.position.set(x, 2.05, z);
+      g.position.set(x, 2.08, z);
       g.rotation.y = ry;
       this.scene.add(g);
     };
-    addFramedPoster(-roomW / 2 + 0.05, 1.35, Math.PI / 2, '8-BALL', 'CALL POCKET · PRO RULES', '#34d399', '8');
-    addFramedPoster(roomW / 2 - 0.05, 1.35, -Math.PI / 2, '9-BALL', 'LOWEST BALL · GOLDEN BREAK', '#facc15', '9');
+    addFramedPoster(
+      -roomW / 2 + 0.05,
+      1.35,
+      Math.PI / 2,
+      '8-BALL',
+      'CALL POCKET · PRO RULES',
+      '#34d399',
+      '8',
+      './art/poster-8ball.jpg',
+    );
+    addFramedPoster(
+      roomW / 2 - 0.05,
+      1.35,
+      -Math.PI / 2,
+      '9-BALL',
+      'LOWEST BALL · GOLDEN BREAK',
+      '#facc15',
+      '9',
+      './art/poster-9ball.jpg',
+    );
   }
 
   private buildPoolTable(): void {
@@ -2308,70 +2447,56 @@ export class PoolScene3D {
     };
 
     // Blue Master chalk tip
-    addPart(
-      0.0062,
-      0.0065,
-      0.012,
-      0,
-      new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.88, transparent: true }),
-    );
+    this.cueTipMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.88, transparent: true });
+    addPart(0.0062, 0.0065, 0.012, 0, this.cueTipMat);
+
     // Ivory linen ferrule
-    addPart(
-      0.0065,
-      0.0068,
-      0.026,
-      0.012,
-      new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.18, clearcoat: 0.6, transparent: true }),
-    );
+    this.cueFerruleMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf8fafc,
+      roughness: 0.18,
+      clearcoat: 0.6,
+      transparent: true,
+    });
+    addPart(0.0065, 0.0068, 0.026, 0.012, this.cueFerruleMat);
+
     // Tapered kiln-dried maple shaft
-    addPart(
-      0.0068,
-      0.0108,
-      0.68,
-      0.038,
-      new THREE.MeshPhysicalMaterial({ color: 0xeac994, roughness: 0.24, clearcoat: 0.45, transparent: true }),
-    );
+    this.cueShaftMat = new THREE.MeshPhysicalMaterial({
+      color: 0xeac994,
+      roughness: 0.24,
+      clearcoat: 0.45,
+      transparent: true,
+    });
+    addPart(0.0068, 0.0108, 0.68, 0.038, this.cueShaftMat);
+
     // Polished steel & brass joint collar
-    addPart(
-      0.0108,
-      0.0112,
-      0.03,
-      0.718,
-      new THREE.MeshStandardMaterial({
-        color: 0xdbe4ee,
-        roughness: 0.18,
-        metalness: 0.92,
-        envMapIntensity: 1.4,
-        transparent: true,
-      }),
-    );
+    this.cueJointMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe4ee,
+      roughness: 0.18,
+      metalness: 0.92,
+      envMapIntensity: 1.4,
+      transparent: true,
+    });
+    addPart(0.0108, 0.0112, 0.03, 0.718, this.cueJointMat);
+
     // Custom 4-point spliced ebony/maple/emerald butt + linen grip wrap!
-    addPart(
-      0.0112,
-      0.0156,
-      0.62,
-      0.748,
-      new THREE.MeshPhysicalMaterial({
-        map: createCueButtTexture(),
-        roughness: 0.26,
-        clearcoat: 0.8,
-        clearcoatRoughness: 0.14,
-        transparent: true,
-      }),
-    );
+    this.defaultCueButtTex = createCueButtTexture();
+    this.cueButtMat = new THREE.MeshPhysicalMaterial({
+      map: this.defaultCueButtTex,
+      roughness: 0.26,
+      clearcoat: 0.8,
+      clearcoatRoughness: 0.14,
+      transparent: true,
+    });
+    addPart(0.0112, 0.0156, 0.62, 0.748, this.cueButtMat);
+
     // Brushed brass butt cap & rubber bumper
-    addPart(
-      0.0156,
-      0.016,
-      0.025,
-      1.368,
-      new THREE.MeshStandardMaterial({
-        color: 0xd4a64a,
-        roughness: 0.22,
-        metalness: 0.9,
-        transparent: true,
-      }),
-    );
+    this.cueCapMat = new THREE.MeshStandardMaterial({
+      color: 0xd4a64a,
+      roughness: 0.22,
+      metalness: 0.9,
+      transparent: true,
+    });
+    addPart(0.0156, 0.016, 0.025, 1.368, this.cueCapMat);
     addPart(
       0.015,
       0.0142,
@@ -2592,11 +2717,13 @@ export class PoolScene3D {
     cue: Cue3DVisualState;
     overlay: Overlay3DState;
     brawl?: BrawlSessionState | null;
+    jukeboxTrack?: JukeboxTrackId;
     isShooting: boolean;
     dt: number;
     timeSec: number;
   }): void {
-    const { balls, cue, overlay, brawl = null, isShooting, dt, timeSec } = params;
+    const { balls, cue, overlay, brawl = null, jukeboxTrack = 'off', isShooting, dt, timeSec } =
+      params;
 
     // 1. Update all 3D pool balls, contact AO shadows & 3D rolling + english quaternions
     const activeIds = new Set<number>();
@@ -2866,8 +2993,15 @@ export class PoolScene3D {
       }
     }
 
-    // 6b. Sync 3D Bar Brawl Fighters, Weapons, Projectiles & First-Person Hands!
+    // 6b. Sync 3D Bar Brawl Fighters & Living Lounge (Bartender, Patrons & Vintage Jukebox)!
     this.brawlVisuals.sync(brawl, this.camRig.walkBobPhase, dt, timeSec);
+    this.loungeLife.update({
+      timeSec,
+      playerX: this.camRig.walkPos.x,
+      playerZ: this.camRig.walkPos.z,
+      trackId: jukeboxTrack,
+      isBrawling: brawl !== null,
+    });
 
     // 7. Smooth Cinematic 3D Camera + Micro Impact Shake
     this.updateCamera(cueBall, cue.angle, isShooting, dt);

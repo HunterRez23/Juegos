@@ -10,6 +10,11 @@ import {
   triggerPlayerBrawlAction,
 } from './brawl';
 import {
+  buyOrEquipCue,
+  createDefaultProfile,
+  getNextJukeboxTrackId,
+} from './progression';
+import {
   areBallsMoving,
   createEmptyShotTelemetry,
   createRack,
@@ -518,5 +523,35 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
     expect(parryStep.events.some((e) => e.type === 'parry')).toBe(true);
     expect(brawl.counterReadyTimer).toBeGreaterThan(0);
     expect(brawl.countersLanded).toBe(1);
+  });
+
+  it('handles Bar Cash Cue Shop purchases, equips, insufficient-funds guard, and Jukebox track cycling', () => {
+    const start = createDefaultProfile();
+    expect(start.equippedCue).toBe('house');
+
+    // Insufficient cash for Carbon Pro X ($220) with $60 bankroll
+    const denied = buyOrEquipCue(start, 'carbon');
+    expect(denied.purchased).toBe(false);
+    expect(denied.error).toBeDefined();
+    expect(denied.profile.equippedCue).toBe('house');
+
+    // Earn cash, buy Emerald Hustler ($100), equip freely, and switch back to House Maple
+    const funded = { ...start, cash: 250 };
+    const bought = buyOrEquipCue(funded, 'emerald');
+    expect(bought.purchased).toBe(true);
+    expect(bought.profile.cash).toBe(150);
+    expect(bought.profile.equippedCue).toBe('emerald');
+    expect(bought.profile.unlockedCues).toContain('emerald');
+
+    const reEquip = buyOrEquipCue(bought.profile, 'house');
+    expect(reEquip.purchased).toBe(false);
+    expect(reEquip.profile.cash).toBe(150);
+    expect(reEquip.profile.equippedCue).toBe('house');
+
+    // Jukebox track cycle wraps cleanly across all 4 tracks
+    expect(getNextJukeboxTrackId('off')).toBe('jazz');
+    expect(getNextJukeboxTrackId('jazz')).toBe('blues');
+    expect(getNextJukeboxTrackId('blues')).toBe('synth');
+    expect(getNextJukeboxTrackId('synth')).toBe('off');
   });
 });

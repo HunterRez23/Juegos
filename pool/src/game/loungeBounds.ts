@@ -32,6 +32,9 @@ const LOUNGE_BOX_COLLIDERS: LoungeBoxCollider[] = [
   // Main craft bar counter + behind-bar area (lets you walk right up to the front bar rail & stools!)
   { cx: 0, cz: -5.65, hx: 4.05, hz: 1.2 },
 
+  // Glowing Vintage Wurlitzer Jukebox against the back-left brick wall
+  { cx: -5.55, cz: -6.18, hx: 0.54, hz: 0.42 },
+
   // 4 Channel-tufted leather booths & booth tables along left/right brick walls
   { cx: -7.25, cz: -4.1, hx: 0.92, hz: 0.94 },
   { cx: -7.25, cz: 3.6, hx: 0.92, hz: 0.94 },

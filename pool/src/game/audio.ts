@@ -1,9 +1,9 @@
+import { JukeboxTrackId } from './progression';
 import { PhysicsSoundEvent } from './types';
 
 /**
- * Procedural Web Audio billiard acoustics synthesizer:
- * Crisp phenolic ball-to-ball resin clacks, leather cue tip thumps,
- * damped rubber rail thuds, and hollow pocket cup drops.
+ * Procedural Web Audio billiard acoustics, interactive 4-track pub Jukebox synth,
+ * subtle lounge glass-clink atmosphere, and Bar Brawl arcade SFX.
  */
 class BilliardAudioEngine {
   private ctx: AudioContext | null = null;
@@ -12,12 +12,210 @@ class BilliardAudioEngine {
   private lastBallClickMs = 0;
   private brawlBeatTimer: number | null = null;
   private brawlBeatStep = 0;
+  private jukeboxTrack: JukeboxTrackId = 'off';
+  private jukeboxTimer: number | null = null;
+  private jukeboxStep = 0;
+  private jukeboxPausedForBrawl = false;
 
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) {
       this.stopBrawlMusic();
+      this.stopJukeboxTimer();
+    } else if (this.jukeboxTrack !== 'off' && !this.jukeboxPausedForBrawl) {
+      this.startJukeboxTimer();
     }
+  }
+
+  public setJukeboxTrack(track: JukeboxTrackId): void {
+    this.jukeboxTrack = track;
+    this.stopJukeboxTimer();
+    if (track !== 'off' && this.enabled && !this.jukeboxPausedForBrawl) {
+      this.startJukeboxTimer();
+    }
+  }
+
+  public getJukeboxTrack(): JukeboxTrackId {
+    return this.jukeboxTrack;
+  }
+
+  public playCashChime(): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const [f, d] of [
+      [880, 0],
+      [1318.5, 0.06],
+    ]) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now + d);
+      g.gain.setValueAtTime(0.08, now + d);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + d + 0.18);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + d);
+      osc.stop(now + d + 0.2);
+    }
+  }
+
+  private stopJukeboxTimer(): void {
+    if (this.jukeboxTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.jukeboxTimer);
+      this.jukeboxTimer = null;
+    }
+  }
+
+  private startJukeboxTimer(): void {
+    if (!this.enabled || this.jukeboxTrack === 'off' || typeof window === 'undefined') return;
+    if (this.jukeboxTimer !== null) return;
+    this.jukeboxStep = 0;
+
+    const intervalMs =
+      this.jukeboxTrack === 'jazz' ? 420 : this.jukeboxTrack === 'blues' ? 320 : 280;
+
+    // Gentle lounge chords & basslines mixed quietly under billiard acoustics!
+    const jazzBass = [73.42, 82.41, 87.31, 98.0, 110.0, 98.0, 87.31, 82.41]; // Dm7 -> G7 -> Cmaj7 walk
+    const jazzChords = [
+      [293.66, 349.23, 440.0, 523.25],
+      [246.94, 293.66, 349.23, 440.0],
+      [261.63, 329.63, 392.0, 493.88],
+      [220.0, 261.63, 329.63, 392.0],
+    ];
+    const bluesBass = [82.41, 103.83, 123.47, 138.59, 146.83, 138.59, 123.47, 103.83];
+    const synthArp = [220.0, 261.63, 329.63, 392.0, 440.0, 392.0, 329.63, 261.63];
+
+    this.jukeboxTimer = window.setInterval(() => {
+      const ctx = this.getContext();
+      if (!ctx || this.jukeboxTrack === 'off') return;
+      const now = ctx.currentTime;
+      const step = this.jukeboxStep;
+      this.jukeboxStep += 1;
+
+      if (this.jukeboxTrack === 'jazz') {
+        // Warm upright walking bass
+        const bOsc = ctx.createOscillator();
+        const bGain = ctx.createGain();
+        bOsc.type = 'triangle';
+        bOsc.frequency.setValueAtTime(jazzBass[step % jazzBass.length], now);
+        bGain.gain.setValueAtTime(0.042, now);
+        bGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+        bOsc.connect(bGain);
+        bGain.connect(ctx.destination);
+        bOsc.start(now);
+        bOsc.stop(now + 0.38);
+
+        // Soft warm Rhodes electric-piano chord every 4 beats
+        if (step % 4 === 0) {
+          const chord = jazzChords[Math.floor(step / 4) % jazzChords.length];
+          for (const f of chord) {
+            const cOsc = ctx.createOscillator();
+            const cG = ctx.createGain();
+            cOsc.type = 'sine';
+            cOsc.frequency.setValueAtTime(f, now);
+            cG.gain.setValueAtTime(0.0001, now);
+            cG.gain.linearRampToValueAtTime(0.014, now + 0.05);
+            cG.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+            cOsc.connect(cG);
+            cG.connect(ctx.destination);
+            cOsc.start(now);
+            cOsc.stop(now + 1.4);
+          }
+        }
+
+        // Subtle brushed ride cymbal swish
+        if (this.noiseBuffer && (step % 2 === 0 || step % 4 === 3)) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(5200, now);
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.011, now);
+          ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+          src.connect(hp);
+          hp.connect(ng);
+          ng.connect(ctx.destination);
+          src.start(now);
+          src.stop(now + 0.09);
+        }
+      } else if (this.jukeboxTrack === 'blues') {
+        const shift = Math.floor(step / 16) % 3 === 1 ? 1.334 : Math.floor(step / 16) % 3 === 2 ? 1.498 : 1.0;
+        const bOsc = ctx.createOscillator();
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(310, now);
+        const bG = ctx.createGain();
+        bOsc.type = 'sawtooth';
+        bOsc.frequency.setValueAtTime(bluesBass[step % bluesBass.length] * shift, now);
+        bG.gain.setValueAtTime(0.032, now);
+        bG.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+        bOsc.connect(lp);
+        lp.connect(bG);
+        bG.connect(ctx.destination);
+        bOsc.start(now);
+        bOsc.stop(now + 0.28);
+
+        if (step % 4 === 2 && this.noiseBuffer) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(1400, now);
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.018, now);
+          ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+          src.connect(bp);
+          bp.connect(ng);
+          ng.connect(ctx.destination);
+          src.start(now);
+          src.stop(now + 0.07);
+        }
+      } else if (this.jukeboxTrack === 'synth') {
+        const arpOsc = ctx.createOscillator();
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1100, now);
+        const aG = ctx.createGain();
+        arpOsc.type = 'triangle';
+        arpOsc.frequency.setValueAtTime(synthArp[step % synthArp.length], now);
+        aG.gain.setValueAtTime(0.024, now);
+        aG.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+        arpOsc.connect(lp);
+        lp.connect(aG);
+        aG.connect(ctx.destination);
+        arpOsc.start(now);
+        arpOsc.stop(now + 0.25);
+
+        if (step % 4 === 0) {
+          const sub = ctx.createOscillator();
+          const sG = ctx.createGain();
+          sub.type = 'sine';
+          sub.frequency.setValueAtTime(step % 16 < 8 ? 55 : 65.41, now);
+          sG.gain.setValueAtTime(0.04, now);
+          sG.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+          sub.connect(sG);
+          sG.connect(ctx.destination);
+          sub.start(now);
+          sub.stop(now + 0.95);
+        }
+      }
+
+      // Rare soft distant lounge glass clink for living bar ambiance
+      if (step % 23 === 11) {
+        const gOsc = ctx.createOscillator();
+        const gG = ctx.createGain();
+        gOsc.type = 'sine';
+        gOsc.frequency.setValueAtTime(3450 + Math.random() * 500, now);
+        gG.gain.setValueAtTime(0.008, now);
+        gG.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+        gOsc.connect(gG);
+        gG.connect(ctx.destination);
+        gOsc.start(now);
+        gOsc.stop(now + 0.09);
+      }
+    }, intervalMs);
   }
 
   private getContext(): AudioContext | null {
@@ -379,6 +577,8 @@ class BilliardAudioEngine {
   public startBrawlMusic(): void {
     if (!this.enabled || typeof window === 'undefined') return;
     if (this.brawlBeatTimer !== null) return;
+    this.jukeboxPausedForBrawl = true;
+    this.stopJukeboxTimer();
     this.brawlBeatStep = 0;
 
     // Punchy 124 BPM tavern blues-rock stomp loop (synthesized cleanly via Web Audio)
@@ -444,6 +644,12 @@ class BilliardAudioEngine {
     if (this.brawlBeatTimer !== null && typeof window !== 'undefined') {
       window.clearInterval(this.brawlBeatTimer);
       this.brawlBeatTimer = null;
+    }
+    if (this.jukeboxPausedForBrawl) {
+      this.jukeboxPausedForBrawl = false;
+      if (this.enabled && this.jukeboxTrack !== 'off') {
+        this.startJukeboxTimer();
+      }
     }
   }
 }

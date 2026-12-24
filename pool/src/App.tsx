@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
+  Coins,
   Crosshair,
   Footprints,
   LayoutGrid,
   Maximize2,
   Minimize2,
+  Music,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
@@ -16,6 +18,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { BallRackTray } from './components/BallRackTray';
+import { CueShopModal } from './components/CueShopModal';
 import { PoolScene3DCanvas } from './components/PoolScene3DCanvas';
 import { PoolTableCanvas } from './components/PoolTableCanvas';
 import { SetupModal } from './components/SetupModal';
@@ -23,6 +26,17 @@ import { SpinControl } from './components/SpinControl';
 import { AiShotPlan } from './game/ai';
 import { billiardAudio } from './game/audio';
 import { createEmptyShotTelemetry, createRack } from './game/physics';
+import {
+  buyOrEquipCue,
+  CueSkinId,
+  getCueSkin,
+  getJukeboxTrack,
+  getNextJukeboxTrackId,
+  JukeboxTrackId,
+  loadPlayerProfile,
+  PlayerProfileState,
+  savePlayerProfile,
+} from './game/progression';
 import { getLowestRemainingBallId, isPlayerOnEightBall } from './game/rules';
 import { CameraMode3D } from './game/scene3d';
 import { TABLE_THEMES } from './game/table';
@@ -104,7 +118,76 @@ export const App: React.FC = () => {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showSetup, setShowSetup] = useState<boolean>(false);
+  const [showCueShop, setShowCueShop] = useState<boolean>(false);
+  const [jukeboxTrack, setJukeboxTrack] = useState<JukeboxTrackId>('off');
+  const [profile, setProfile] = useState<PlayerProfileState>(() => loadPlayerProfile());
+  const [cashToast, setCashToast] = useState<{ amount: number; reason: string; key: number } | null>(
+    null,
+  );
+  const cashToastTimerRef = useRef<number | null>(null);
   const [rackVersion, setRackVersion] = useState<number>(0);
+
+  const equippedCueSkin = useMemo(() => getCueSkin(profile.equippedCue), [profile.equippedCue]);
+
+  const awardCash = useCallback(
+    (
+      amount: number,
+      reason: string,
+      stats?: { pots?: number; rackWins?: number; brawlWins?: number },
+    ) => {
+      if (amount <= 0) return;
+      setProfile((prev) => {
+        const next: PlayerProfileState = {
+          ...prev,
+          cash: prev.cash + amount,
+          totalPots: prev.totalPots + (stats?.pots ?? 0),
+          totalRackWins: prev.totalRackWins + (stats?.rackWins ?? 0),
+          totalBrawlWins: prev.totalBrawlWins + (stats?.brawlWins ?? 0),
+        };
+        savePlayerProfile(next);
+        return next;
+      });
+      billiardAudio.playCashChime();
+      setCashToast({ amount, reason, key: Date.now() });
+      if (cashToastTimerRef.current !== null) {
+        window.clearTimeout(cashToastTimerRef.current);
+      }
+      cashToastTimerRef.current = window.setTimeout(() => {
+        setCashToast(null);
+        cashToastTimerRef.current = null;
+      }, 2400);
+    },
+    [],
+  );
+
+  const handleSelectCueSkin = useCallback((skinId: CueSkinId) => {
+    setProfile((prev) => {
+      const res = buyOrEquipCue(prev, skinId);
+      if (res.error) return prev;
+      savePlayerProfile(res.profile);
+      if (res.purchased) {
+        billiardAudio.playCashChime();
+      }
+      return res.profile;
+    });
+  }, []);
+
+  const handleCycleJukebox = useCallback(() => {
+    setJukeboxTrack((prev) => {
+      const next = getNextJukeboxTrackId(prev);
+      billiardAudio.setJukeboxTrack(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      billiardAudio.setJukeboxTrack('off');
+      if (cashToastTimerRef.current !== null) {
+        window.clearTimeout(cashToastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -155,11 +238,13 @@ export const App: React.FC = () => {
         setCameraMode((prev) => (prev === 'aim' ? 'walk' : 'aim'));
       } else if (e.code === 'KeyV') {
         setCameraMode((prev) => (prev === 'top' ? 'aim' : 'top'));
+      } else if (e.code === 'KeyJ') {
+        handleCycleJukebox();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [handleCycleJukebox]);
 
   // Automatically snap from 2D View straight into 3D Walk first-person if a Bar Brawl erupts!
   useEffect(() => {
@@ -184,8 +269,19 @@ export const App: React.FC = () => {
     setCameraMode('walk');
   }, []);
 
-  const handleFinishBrawl = useCallback((result: BrawlResultSummary) => {
-    setMatch((prev) => {
+  const handleFinishBrawl = useCallback(
+    (result: BrawlResultSummary) => {
+      if (result.won) {
+        const reward = 85 + result.counters * 25;
+        awardCash(
+          reward,
+          result.counters > 0
+            ? `Bar Brawl KO (+${result.counters} Counter Bonus)`
+            : 'Bar Brawl Victory!',
+          { brawlWins: 1 },
+        );
+      }
+      setMatch((prev) => {
       const nextBrawlWins = prev.brawlWins + (result.won ? 1 : 0);
       const nextBrawlLosses = prev.brawlLosses + (result.won ? 0 : 1);
 
@@ -237,7 +333,9 @@ export const App: React.FC = () => {
         statusTone: result.won ? 'good' : 'foul',
       };
     });
-  }, []);
+    },
+    [awardCash],
+  );
 
   const handleInstantBarVibeChange = useCallback((nextVibe: BarVibe) => {
     setMatch((prev) => ({ ...prev, barVibe: nextVibe }));
@@ -459,7 +557,7 @@ export const App: React.FC = () => {
           )}
         </div>
 
-        {/* Right Compact Controls + Theme Swatches + Fullscreen */}
+        {/* Right Compact Controls + Cash/Cue Shop + Jukebox + Theme Swatches + Fullscreen */}
         <div className="top-actions">
           {(match.brawlWins > 0 || match.brawlLosses > 0) && (
             <div className="brawl-record-chip mono" title="Bar Brawl Win–Loss Record">
@@ -469,6 +567,27 @@ export const App: React.FC = () => {
               </span>
             </div>
           )}
+
+          <button
+            type="button"
+            className="cash-shop-btn mono"
+            onClick={() => setShowCueShop(true)}
+            title="Open Breakpoint Pro Shop — buy & equip custom 3D/2D cues"
+          >
+            <Coins size={13} />
+            <span>${profile.cash}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`icon-btn ${jukeboxTrack !== 'off' ? 'is-music-on' : ''}`}
+            onClick={handleCycleJukebox}
+            title={`Jukebox [J]: ${getJukeboxTrack(jukeboxTrack).title}`}
+            aria-label={`Jukebox: ${getJukeboxTrack(jukeboxTrack).title}`}
+          >
+            <Music size={15} />
+          </button>
+
           <div className="quick-themes" title="Switch table felt finish">
             {TABLE_THEMES.map((t) => (
               <button
@@ -549,12 +668,22 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {/* Floating Live Bar Cash Earnings Toast (Top-Right over Stage) */}
+        {cashToast && (
+          <div key={cashToast.key} className="cash-toast-float" role="status">
+            <Coins size={14} />
+            <strong className="mono">+${cashToast.amount}</strong>
+            <span>{cashToast.reason}</span>
+          </div>
+        )}
+
         {cameraMode === 'top' && match.phase !== 'brawling' ? (
           <PoolTableCanvas
             ballsRef={ballsRef}
             match={match}
             spin={spin}
             themeId={themeId}
+            cueSkin={equippedCueSkin}
             aimGuideLevel={aimGuideLevel}
             rackVersion={rackVersion}
             aimAngleRef={sharedAimAngleRef}
@@ -565,6 +694,7 @@ export const App: React.FC = () => {
             onSyncBallsUi={setUiBalls}
             onMatchUpdate={setMatch}
             onResetSpin={handleResetSpin}
+            onEarnCash={awardCash}
           />
         ) : (
           <PoolScene3DCanvas
@@ -572,10 +702,12 @@ export const App: React.FC = () => {
             match={match}
             spin={spin}
             themeId={themeId}
+            cueSkin={equippedCueSkin}
+            jukeboxTrack={jukeboxTrack}
             aimGuideLevel={aimGuideLevel}
             rackVersion={rackVersion}
             cameraMode={cameraMode}
-            setupOpen={showSetup}
+            setupOpen={showSetup || showCueShop}
             aimAngleRef={sharedAimAngleRef}
             telemetryRef={sharedTelemetryRef}
             shotLegalTargetsRef={sharedShotLegalTargetsRef}
@@ -587,6 +719,8 @@ export const App: React.FC = () => {
             onResetSpin={handleResetSpin}
             onProvokeBrawl={handleProvokeBrawl}
             onFinishBrawl={handleFinishBrawl}
+            onCycleJukebox={handleCycleJukebox}
+            onEarnCash={awardCash}
           />
         )}
 
@@ -700,6 +834,13 @@ export const App: React.FC = () => {
         onInstantThemeChange={setThemeId}
         onInstantAimChange={setAimGuideLevel}
         onInstantBarVibeChange={handleInstantBarVibeChange}
+      />
+
+      <CueShopModal
+        open={showCueShop}
+        profile={profile}
+        onClose={() => setShowCueShop(false)}
+        onSelectCue={handleSelectCueSkin}
       />
     </div>
   );

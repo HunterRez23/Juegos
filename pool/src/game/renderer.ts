@@ -1,4 +1,5 @@
 import { rotateVecByQuat } from './quaternion';
+import { CueSkinDef, getCueSkin } from './progression';
 import {
   BALL_COLORS,
   BALL_R,
@@ -240,6 +241,7 @@ export class PoolRenderer {
   private floorPattern: CanvasPattern | null = null;
   private ballSprites = new Map<number, CachedBallSprite>();
   private feltRgb: [number, number, number] = [27, 122, 83];
+  private cueSkin: CueSkinDef = getCueSkin('house');
 
   constructor(theme: TableTheme) {
     this.theme = theme;
@@ -248,6 +250,10 @@ export class PoolRenderer {
     this.tableCanvas.width = Math.ceil(TOTAL_W * this.tableScale);
     this.tableCanvas.height = Math.ceil(TOTAL_H * this.tableScale);
     this.bakeTable();
+  }
+
+  public setCueSkin(skin: CueSkinDef): void {
+    this.cueSkin = skin;
   }
 
   public setTheme(theme: TableTheme): void {
@@ -1250,22 +1256,24 @@ export class PoolRenderer {
     ctx.fill();
     ctx.restore();
 
-    // Blue Master chalk tip
-    ctx.fillStyle = '#0284c7';
+    const skin = this.cueSkin;
+
+    // Master chalk tip
+    ctx.fillStyle = skin.tipHex;
     ctx.beginPath();
     ctx.roundRect(tipDist, -2.5, 5, 5, 1.5);
     ctx.fill();
 
     // Ivory ferrule
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = skin.ferruleHex;
     ctx.fillRect(tipDist + 4.5, -2.7, 9, 5.4);
 
-    // Tapered maple shaft
+    // Tapered custom shaft
     const shaftLen = 175;
     const shaftGrad = ctx.createLinearGradient(0, -5, 0, 5);
-    shaftGrad.addColorStop(0, '#c79a61');
-    shaftGrad.addColorStop(0.42, '#f5d9a8');
-    shaftGrad.addColorStop(1, '#9c6f38');
+    shaftGrad.addColorStop(0, skin.shaftMid);
+    shaftGrad.addColorStop(0.42, skin.shaftLight);
+    shaftGrad.addColorStop(1, skin.shaftDark);
     ctx.fillStyle = shaftGrad;
     ctx.beginPath();
     ctx.moveTo(tipDist + 13.5, -2.7);
@@ -1277,18 +1285,18 @@ export class PoolRenderer {
 
     // Metallic joint collar
     const jointX = tipDist + 13.5 + shaftLen;
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = skin.jointHex;
     ctx.fillRect(jointX, -4.8, 9, 9.6);
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(jointX + 3, -4.8, 3, 9.6);
 
-    // Ebony butt + inlaid maple points + leather grip wrap
+    // Custom butt + inlaid points + leather grip wrap
     const buttX = jointX + 9;
     const buttLen = cueLen - 13.5 - shaftLen - 9;
     const buttGrad = ctx.createLinearGradient(0, -6.5, 0, 6.5);
-    buttGrad.addColorStop(0, '#0f172a');
-    buttGrad.addColorStop(0.4, '#334155');
-    buttGrad.addColorStop(1, '#05080f');
+    buttGrad.addColorStop(0, skin.buttSecondary);
+    buttGrad.addColorStop(0.4, skin.buttPrimary);
+    buttGrad.addColorStop(1, skin.buttSecondary);
     ctx.fillStyle = buttGrad;
     ctx.beginPath();
     ctx.moveTo(buttX, -4.8);
@@ -1298,7 +1306,7 @@ export class PoolRenderer {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#e5b97b';
+    ctx.fillStyle = skin.inlayHex;
     ctx.beginPath();
     ctx.moveTo(buttX + 4, -2.4);
     ctx.lineTo(buttX + 42, -0.5);
@@ -1306,10 +1314,10 @@ export class PoolRenderer {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fillRect(buttX + 48, -5.8, 72, 11.6);
 
-    ctx.fillStyle = '#d4a64a';
+    ctx.fillStyle = skin.capHex;
     ctx.fillRect(buttX + buttLen - 9, -6.3, 5, 12.6);
     ctx.fillStyle = '#18181b';
     ctx.beginPath();
