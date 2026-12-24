@@ -9,6 +9,8 @@ import {
 import { BrawlWeaponKind } from './types';
 
 interface FighterRig3D {
+  role: BrawlEnemyRole;
+  assignedEnemyId: number | null;
   root: THREE.Group;
   bodyGroup: THREE.Group;
   headGroup: THREE.Group;
@@ -22,8 +24,24 @@ interface FighterRig3D {
   hitMats: THREE.MeshStandardMaterial[];
 }
 
-interface BrawlParticle3D {
+interface PooledPickupEntry {
+  kind: Exclude<BrawlWeaponKind, 'fists'>;
+  assignedPickupId: number | null;
+  group: THREE.Group;
+  ring: THREE.Mesh;
+}
+
+interface PooledProjectileEntry {
+  kind: 'bottle' | 'chalk' | 'stool';
+  assignedProjId: number | null;
+  mesh: THREE.Group;
+}
+
+interface PooledParticle3D {
+  kind: 'spark' | 'shard' | 'chalk';
+  active: boolean;
   mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
   vx: number;
   vy: number;
   vz: number;
@@ -34,43 +52,77 @@ interface BrawlParticle3D {
 }
 
 /**
- * Self-contained Three.js visual layer for the 3D Bar Brawl minigame:
- * - Articulated stylized 3D bar fighters (Hustler & Rowdy Patron) with animated boxing stances,
- *   telegraphed haymaker windups, chalk-blinded clouds, and comic knockout stars
- * - First-person boxing hands + dynamically swapped held bar weapons (Pool Cue, Bar Stool,
- *   Beer Bottle, Chalk Cube) attached cleanly to the player camera
- * - Glowing 3D bar weapon pickups around the room & spinning thrown projectiles
- * - Comic hit sparks, amber glass shards, wood splinters, blue chalk bursts & dramatic pub lighting
+ * Self-contained Three.js visual layer for the 3D Bar Brawl minigame — engineered for
+ * ZERO frame freezes when a fight erupts:
+ * - `alarmLight` is attached permanently to the root `scene` (intensity 0 when idle) so
+ *   Three.js's `NUM_POINT_LIGHTS` shader define NEVER changes & NEVER triggers a full-room
+ *   ANGLE/WebGL shader recompile on fight start!
+ * - Fighter rigs, pickup weapon meshes, thrown projectiles, and FX particles are pre-allocated
+ *   in reusable pools during startup and pre-compiled up front via `setPrecompileVisible()`.
  */
 export class BrawlVisuals3D {
   private readonly worldGroup = new THREE.Group();
   private readonly fpGroup = new THREE.Group();
   private readonly alarmLight: THREE.PointLight;
+  private readonly bottleLib: BarBottleLibrary;
 
-  private fighterRigs = new Map<number, FighterRig3D>();
-  private pickupMeshes = new Map<number, { group: THREE.Group; ring: THREE.Mesh }>();
-  private projectileMeshes = new Map<number, THREE.Group>();
-  private particles: BrawlParticle3D[] = [];
+  // Pre-allocated reusable object pools (zero runtime mesh/material construction or GC!)
+  private readonly fighterPool: FighterRig3D[] = [];
+  private readonly pickupPool: PooledPickupEntry[] = [];
+  private readonly projectilePool: PooledProjectileEntry[] = [];
+  private readonly particlePool: PooledParticle3D[] = [];
 
   // First-person viewmodel parts
   private fpLeftArm!: THREE.Group;
   private fpRightArm!: THREE.Group;
   private fpWeapons: Record<Exclude<BrawlWeaponKind, 'fists'>, THREE.Group>;
 
-  // Shared particle geometries & realistic bottle builder
-  private sparkGeo = new THREE.OctahedronGeometry(0.028, 0);
-  private shardGeo = new THREE.TetrahedronGeometry(0.024, 0);
-  private chalkPuffGeo = new THREE.SphereGeometry(0.065, 8, 8);
-  private bottleLib = new BarBottleLibrary();
+  // Shared geometries & weapon materials
+  private readonly sparkGeo = new THREE.OctahedronGeometry(0.028, 0);
+  private readonly shardGeo = new THREE.TetrahedronGeometry(0.024, 0);
+  private readonly chalkPuffGeo = new THREE.SphereGeometry(0.065, 8, 8);
+  private readonly pickupRingGeo = new THREE.RingGeometry(0.24, 0.32, 24);
+  private readonly pickupRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.72,
+  });
 
-  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+  // Shared weapon materials so pickups, projectiles & FP weapons reuse shader state cleanly
+  private readonly cueMapleMat = new THREE.MeshStandardMaterial({ color: 0xe6c79c, roughness: 0.35 });
+  private readonly cueButtMat = new THREE.MeshStandardMaterial({ color: 0x3b1d12, roughness: 0.28 });
+  private readonly cueTipMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.7 });
+  private readonly stoolSeatMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.45 });
+  private readonly stoolWoodMat = new THREE.MeshStandardMaterial({ color: 0x5c361d, roughness: 0.55 });
+  private readonly stoolBrassMat = new THREE.MeshStandardMaterial({
+    color: 0xd4af37,
+    metalness: 0.75,
+    roughness: 0.3,
+  });
+  private readonly chalkCubeMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.25,
+    roughness: 0.88,
+  });
+  private readonly chalkPaperMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+
+  constructor(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    bottleLib: BarBottleLibrary,
+  ) {
+    this.bottleLib = bottleLib;
+
     this.worldGroup.visible = false;
     scene.add(this.worldGroup);
 
-    // Subtle pulsing amber/crimson fight-night bar accent light
+    // CRITICAL: Attach alarmLight directly to `scene` (NOT hidden `worldGroup`) with intensity 0
+    // so Three.js NEVER changes `NUM_POINT_LIGHTS` when a fight starts or ends!
     this.alarmLight = new THREE.PointLight(0xff5232, 0, 11, 1.4);
     this.alarmLight.position.set(0, 2.55, 0);
-    this.worldGroup.add(this.alarmLight);
+    scene.add(this.alarmLight);
 
     // Attach camera to scene so first-person arms & held bar weapons render cleanly!
     if (!camera.parent) {
@@ -80,6 +132,156 @@ export class BrawlVisuals3D {
     camera.add(this.fpGroup);
 
     this.fpWeapons = this.buildFirstPersonRig();
+    this.prewarmPools();
+  }
+
+  /**
+   * Pre-builds fighter rigs, pickup slots, projectile meshes, and FX particle pool up front
+   * so Frame 1 of any Bar Brawl allocates ZERO meshes and compiles ZERO new WebGL shaders!
+   */
+  private prewarmPools(): void {
+    // 1. Pre-warm both brawler roles (Hustler Opponent + Rowdy Patron)
+    for (const role of ['opponent', 'patron'] as const) {
+      const rig = this.createFighterRig(role);
+      rig.root.visible = false;
+      this.fighterPool.push(rig);
+    }
+
+    // 2. Pre-warm all 6 bar weapon pickup meshes matching PICKUP_SPAWN_SLOTS
+    const pickupKinds: Exclude<BrawlWeaponKind, 'fists'>[] = [
+      'bottle',
+      'stool',
+      'cue',
+      'chalk',
+      'bottle',
+      'stool',
+    ];
+    for (const kind of pickupKinds) {
+      this.pickupPool.push(this.createPooledPickup(kind));
+    }
+
+    // 3. Pre-warm flying thrown projectile meshes
+    const projKinds: ('bottle' | 'chalk' | 'stool')[] = [
+      'bottle',
+      'bottle',
+      'bottle',
+      'bottle',
+      'chalk',
+      'chalk',
+      'chalk',
+      'stool',
+      'stool',
+    ];
+    for (const kind of projKinds) {
+      this.projectilePool.push(this.createPooledProjectile(kind));
+    }
+
+    // 4. Pre-warm reusable comic FX particle pool (sparks, glass/wood shards, blue chalk puffs)
+    const addParticles = (kind: 'spark' | 'shard' | 'chalk', count: number) => {
+      const geo =
+        kind === 'chalk' ? this.chalkPuffGeo : kind === 'shard' ? this.shardGeo : this.sparkGeo;
+      for (let i = 0; i < count; i += 1) {
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.9,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.visible = false;
+        this.worldGroup.add(mesh);
+        this.particlePool.push({
+          kind,
+          active: false,
+          mesh,
+          mat,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          rotSpeed: 0,
+          life: 0,
+          maxLife: 1,
+          gravity: 5.4,
+        });
+      }
+    };
+    addParticles('spark', 38);
+    addParticles('shard', 28);
+    addParticles('chalk', 20);
+  }
+
+  private createPooledPickup(kind: Exclude<BrawlWeaponKind, 'fists'>): PooledPickupEntry {
+    const group = new THREE.Group();
+    const mesh = this.createWeaponMesh(
+      kind,
+      kind === 'chalk' ? 2.1 : kind === 'bottle' ? 1.45 : 0.9,
+    );
+    if (kind === 'cue') mesh.rotation.z = 0.55;
+    group.add(mesh);
+    group.visible = false;
+
+    const ring = new THREE.Mesh(this.pickupRingGeo, this.pickupRingMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.02;
+    ring.visible = false;
+
+    this.worldGroup.add(group, ring);
+    return { kind, assignedPickupId: null, group, ring };
+  }
+
+  private createPooledProjectile(kind: 'bottle' | 'chalk' | 'stool'): PooledProjectileEntry {
+    const mesh = this.createWeaponMesh(
+      kind,
+      kind === 'chalk' ? 1.85 : kind === 'bottle' ? 1.3 : 0.85,
+    );
+    mesh.visible = false;
+    this.worldGroup.add(mesh);
+    return { kind, assignedProjId: null, mesh };
+  }
+
+  /**
+   * Temporarily toggles all brawl groups & pooled meshes visible during startup
+   * `renderer.compile(scene, camera)` so every fighter, weapon, FP hand, and FX shader is
+   * compiled ONCE during page load instead of stalling mid-match!
+   */
+  public setPrecompileVisible(visible: boolean): void {
+    this.worldGroup.visible = visible;
+    this.fpGroup.visible = visible;
+    this.fpWeapons.cue.visible = visible;
+    this.fpWeapons.stool.visible = visible;
+    this.fpWeapons.bottle.visible = visible;
+    this.fpWeapons.chalk.visible = visible;
+
+    for (const rig of this.fighterPool) {
+      rig.root.visible = visible;
+      rig.starsGroup.visible = visible;
+      rig.chalkCloudMesh.visible = visible;
+      rig.dangerRing.visible = visible;
+    }
+    for (const p of this.pickupPool) {
+      p.group.visible = visible;
+      p.ring.visible = visible;
+    }
+    for (const proj of this.projectilePool) {
+      proj.mesh.visible = visible;
+    }
+    // Make one sample of each particle geometry visible during compile
+    let sawSpark = false;
+    let sawShard = false;
+    let sawChalk = false;
+    for (const pt of this.particlePool) {
+      if (!visible) {
+        pt.mesh.visible = pt.active;
+      } else if (pt.kind === 'spark' && !sawSpark) {
+        pt.mesh.visible = true;
+        sawSpark = true;
+      } else if (pt.kind === 'shard' && !sawShard) {
+        pt.mesh.visible = true;
+        sawShard = true;
+      } else if (pt.kind === 'chalk' && !sawChalk) {
+        pt.mesh.visible = true;
+        sawChalk = true;
+      }
+    }
   }
 
   private buildFirstPersonRig(): Record<Exclude<BrawlWeaponKind, 'fists'>, THREE.Group> {
@@ -90,7 +292,6 @@ export class BrawlVisuals3D {
 
     const makeArm = (side: -1 | 1): THREE.Group => {
       const arm = new THREE.Group();
-      // Forearm
       const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 0.28, 12), sleeveMat);
       sleeve.rotation.x = Math.PI * 0.45;
       sleeve.position.set(0, -0.08, 0.14);
@@ -99,7 +300,6 @@ export class BrawlVisuals3D {
       cuff.rotation.x = Math.PI * 0.45;
       cuff.position.set(0, -0.02, 0.02);
 
-      // Clenched boxing fist with knuckle wrap
       const fist = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.085, 0.1), skinMat);
       fist.position.set(0, 0.01, -0.04);
       const wrap = new THREE.Mesh(new THREE.BoxGeometry(0.101, 0.052, 0.075), wrapMat);
@@ -117,7 +317,6 @@ export class BrawlVisuals3D {
     this.fpRightArm.position.set(0.27, -0.27, -0.45);
     this.fpGroup.add(this.fpLeftArm, this.fpRightArm);
 
-    // Held weapon models attached cleanly to right hand
     const cue = this.createWeaponMesh('cue', 0.72);
     cue.rotation.set(Math.PI * 0.14, 0, -Math.PI * 0.18);
     cue.position.set(0.02, 0.14, -0.22);
@@ -145,29 +344,17 @@ export class BrawlVisuals3D {
     const g = new THREE.Group();
 
     if (kind === 'cue') {
-      const maple = new THREE.MeshStandardMaterial({ color: 0xe6c79c, roughness: 0.35 });
-      const butt = new THREE.MeshStandardMaterial({ color: 0x3b1d12, roughness: 0.28 });
-      const tip = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.7 });
-
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.014, 0.82, 10), maple);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.014, 0.82, 10), this.cueMapleMat);
       shaft.position.y = 0.22;
-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.02, 0.45, 10), butt);
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.02, 0.45, 10), this.cueButtMat);
       handle.position.y = -0.38;
-      const chalkTip = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.025, 10), tip);
+      const chalkTip = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.025, 10), this.cueTipMat);
       chalkTip.position.y = 0.64;
       g.add(shaft, handle, chalkTip);
     } else if (kind === 'stool') {
-      const seatMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.45 });
-      const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c361d, roughness: 0.55 });
-      const brassMat = new THREE.MeshStandardMaterial({
-        color: 0xd4af37,
-        metalness: 0.75,
-        roughness: 0.3,
-      });
-
-      const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.18, 0.065, 16), seatMat);
+      const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.18, 0.065, 16), this.stoolSeatMat);
       seat.position.y = 0.34;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.012, 8, 18), brassMat);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.012, 8, 18), this.stoolBrassMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 0.08;
       g.add(seat, ring);
@@ -175,14 +362,13 @@ export class BrawlVisuals3D {
       const legGeo = new THREE.CylinderGeometry(0.015, 0.013, 0.56, 8);
       for (let i = 0; i < 4; i += 1) {
         const a = (i * Math.PI) / 2 + Math.PI / 4;
-        const leg = new THREE.Mesh(legGeo, woodMat);
+        const leg = new THREE.Mesh(legGeo, this.stoolWoodMat);
         leg.position.set(Math.cos(a) * 0.12, 0.06, Math.sin(a) * 0.12);
         leg.rotation.z = -Math.cos(a) * 0.12;
         leg.rotation.x = Math.sin(a) * 0.12;
         g.add(leg);
       }
     } else if (kind === 'bottle') {
-      // Authentic sculpted long-neck craft amber beer bottle with vintage Breakpoint IPA label & crown cap!
       const b = this.bottleLib.createBottle({
         style: 'beer',
         glassHex: 0x92400e,
@@ -194,15 +380,8 @@ export class BrawlVisuals3D {
       b.position.y = -0.11;
       g.add(b);
     } else {
-      const chalkMat = new THREE.MeshStandardMaterial({
-        color: 0x0ea5e9,
-        emissive: 0x0284c7,
-        emissiveIntensity: 0.25,
-        roughness: 0.88,
-      });
-      const paperMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
-      const cube = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.055), chalkMat);
-      const band = new THREE.Mesh(new THREE.BoxGeometry(0.057, 0.038, 0.057), paperMat);
+      const cube = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.055), this.chalkCubeMat);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.057, 0.038, 0.057), this.chalkPaperMat);
       g.add(cube, band);
     }
 
@@ -241,7 +420,6 @@ export class BrawlVisuals3D {
 
     const hitMats = [vestMat, shirtMat, skinMat];
 
-    // Contact shadow on pub floor
     const shadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.36, 18),
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.42 }),
@@ -250,7 +428,6 @@ export class BrawlVisuals3D {
     shadow.position.y = 0.015;
     root.add(shadow);
 
-    // Pulsing telegraph danger ring on floor (lights up bright red/gold on counterable haymaker!)
     const dangerRing = new THREE.Mesh(
       new THREE.RingGeometry(0.42, 0.56, 28),
       new THREE.MeshBasicMaterial({
@@ -265,7 +442,6 @@ export class BrawlVisuals3D {
     dangerRing.visible = false;
     root.add(dangerRing);
 
-    // Legs
     const makeLeg = (sx: number): THREE.Group => {
       const leg = new THREE.Group();
       leg.position.set(sx * 0.12, 0.72, 0);
@@ -280,7 +456,6 @@ export class BrawlVisuals3D {
     const rightLeg = makeLeg(1);
     bodyGroup.add(leftLeg, rightLeg);
 
-    // Torso (broad stylized bar-brawler silhouette!)
     const torso = new THREE.Mesh(
       new THREE.BoxGeometry(isOpp ? 0.44 : 0.5, 0.58, 0.26),
       vestMat,
@@ -288,7 +463,6 @@ export class BrawlVisuals3D {
     torso.position.y = 1.04;
     torso.castShadow = true;
 
-    // White shirt chest V & gold belt buckle
     const shirtFront = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.36, 0.275), shirtMat);
     shirtFront.position.set(0, 1.12, 0.005);
     const belt = new THREE.Mesh(
@@ -303,7 +477,6 @@ export class BrawlVisuals3D {
     buckle.position.set(0, 0.77, 0.145);
     bodyGroup.add(torso, shirtFront, belt, buckle);
 
-    // Head with angry brows, nose, flat cap (Hustler) or bandana (Rowdy Patron)
     const headGroup = new THREE.Group();
     headGroup.position.set(0, 1.48, 0);
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.3, 0.26), skinMat);
@@ -334,14 +507,12 @@ export class BrawlVisuals3D {
     headGroup.add(head, eyeL, eyeR, browL, browR, nose, beard);
 
     if (isOpp) {
-      // Classic pool-hall flat cap
       const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 12), hatMat);
       crown.position.set(0, 0.16, -0.01);
       const brim = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.025, 0.14), hatMat);
       brim.position.set(0, 0.13, 0.12);
       headGroup.add(crown, brim);
     } else {
-      // Rowdy red bandana wrap + tail
       const band = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.085, 12), hatMat);
       band.position.set(0, 0.12, 0);
       const hair = new THREE.Mesh(
@@ -352,7 +523,6 @@ export class BrawlVisuals3D {
       headGroup.add(band, hair);
     }
 
-    // Orbiting comic golden knockout / stun stars
     const starsGroup = new THREE.Group();
     starsGroup.position.set(0, 0.34, 0);
     const starMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
@@ -365,7 +535,6 @@ export class BrawlVisuals3D {
     starsGroup.visible = false;
     headGroup.add(starsGroup);
 
-    // Translucent cyan chalk blind cloud around head when hit by Chalk Cube!
     const chalkCloudMesh = new THREE.Mesh(
       new THREE.IcosahedronGeometry(0.26, 1),
       new THREE.MeshBasicMaterial({
@@ -380,7 +549,6 @@ export class BrawlVisuals3D {
 
     bodyGroup.add(headGroup);
 
-    // Hinged Arms + Boxing Fists
     const makeArm = (sx: number): THREE.Group => {
       const shoulder = new THREE.Group();
       shoulder.position.set(sx * (isOpp ? 0.28 : 0.32), 1.24, 0);
@@ -410,6 +578,8 @@ export class BrawlVisuals3D {
 
     this.worldGroup.add(root);
     return {
+      role,
+      assignedEnemyId: null,
       root,
       bodyGroup,
       headGroup,
@@ -428,15 +598,15 @@ export class BrawlVisuals3D {
     for (const ev of events) {
       if (ev.x === undefined || ev.y === undefined || ev.z === undefined) continue;
       if (ev.type === 'chalkPoof') {
-        this.spawnBurst(ev.x, ev.y, ev.z, 0x38bdf8, 18, 'chalk');
+        this.spawnBurst(ev.x, ev.y, ev.z, 0x38bdf8, 16, 'chalk');
       } else if (ev.type === 'glassShatter') {
-        this.spawnBurst(ev.x, ev.y, ev.z, 0xfbbf24, 16, 'shard');
-        this.spawnBurst(ev.x, ev.y, ev.z, 0xfef3c7, 8, 'shard');
+        this.spawnBurst(ev.x, ev.y, ev.z, 0xfbbf24, 14, 'shard');
+        this.spawnBurst(ev.x, ev.y, ev.z, 0xfef3c7, 6, 'shard');
       } else if (ev.type === 'woodSnap') {
-        this.spawnBurst(ev.x, ev.y, ev.z, 0xd97706, 14, 'shard');
+        this.spawnBurst(ev.x, ev.y, ev.z, 0xd97706, 12, 'shard');
       } else if (ev.type === 'counterHit' || ev.type === 'ko') {
-        this.spawnBurst(ev.x, ev.y, ev.z, 0xfacc15, 22, 'spark');
-        this.spawnBurst(ev.x, ev.y, ev.z, 0xf97316, 12, 'spark');
+        this.spawnBurst(ev.x, ev.y, ev.z, 0xfacc15, 18, 'spark');
+        this.spawnBurst(ev.x, ev.y, ev.z, 0xf97316, 10, 'spark');
       } else if (ev.type === 'punch' || ev.type === 'heavy' || ev.type === 'parry') {
         this.spawnBurst(ev.x, ev.y, ev.z, ev.color ?? 0xfb923c, 12, 'spark');
       }
@@ -451,30 +621,28 @@ export class BrawlVisuals3D {
     count: number,
     kind: 'spark' | 'shard' | 'chalk',
   ): void {
-    const geo =
-      kind === 'chalk' ? this.chalkPuffGeo : kind === 'shard' ? this.shardGeo : this.sparkGeo;
-    for (let i = 0; i < count; i += 1) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: hexColor,
-        transparent: true,
-        opacity: kind === 'chalk' ? 0.65 : 0.95,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, y, z);
-      this.worldGroup.add(mesh);
+    let spawned = 0;
+    for (let i = 0; i < this.particlePool.length && spawned < count; i += 1) {
+      const pt = this.particlePool[i];
+      if (pt.kind !== kind || pt.active) continue;
+
+      pt.active = true;
+      pt.mat.color.setHex(hexColor);
+      pt.mat.opacity = kind === 'chalk' ? 0.65 : 0.95;
+      pt.mesh.position.set(x, y, z);
+      pt.mesh.rotation.set(0, 0, 0);
+      pt.mesh.visible = true;
 
       const theta = Math.random() * Math.PI * 2;
       const spd = kind === 'chalk' ? 0.4 + Math.random() * 1.1 : 1.4 + Math.random() * 2.8;
-      this.particles.push({
-        mesh,
-        vx: Math.cos(theta) * spd,
-        vy: (kind === 'chalk' ? 0.25 : 0.9) + Math.random() * 1.8,
-        vz: Math.sin(theta) * spd,
-        rotSpeed: (Math.random() - 0.5) * 14,
-        life: kind === 'chalk' ? 0.75 + Math.random() * 0.45 : 0.35 + Math.random() * 0.25,
-        maxLife: kind === 'chalk' ? 1.2 : 0.6,
-        gravity: kind === 'chalk' ? 0.35 : 5.4,
-      });
+      pt.vx = Math.cos(theta) * spd;
+      pt.vy = (kind === 'chalk' ? 0.25 : 0.9) + Math.random() * 1.8;
+      pt.vz = Math.sin(theta) * spd;
+      pt.rotSpeed = (Math.random() - 0.5) * 14;
+      pt.life = kind === 'chalk' ? 0.75 + Math.random() * 0.45 : 0.35 + Math.random() * 0.25;
+      pt.maxLife = kind === 'chalk' ? 1.2 : 0.6;
+      pt.gravity = kind === 'chalk' ? 0.35 : 5.4;
+      spawned += 1;
     }
   }
 
@@ -485,116 +653,118 @@ export class BrawlVisuals3D {
     timeSec: number,
   ): void {
     if (!brawl) {
-      this.worldGroup.visible = false;
-      this.fpGroup.visible = false;
-      this.alarmLight.intensity = 0;
-      this.clearDynamicEntities();
+      if (this.worldGroup.visible) {
+        this.worldGroup.visible = false;
+        this.fpGroup.visible = false;
+        this.alarmLight.intensity = 0;
+        this.hidePooledEntities();
+      }
       return;
     }
 
     this.worldGroup.visible = true;
     this.fpGroup.visible = true;
 
-    // Dramatic warm-red fight-night pulsing tavern glow
+    // Dramatic warm-red fight-night pulsing tavern glow (no scene light count mutation!)
     this.alarmLight.intensity = 1.6 + Math.sin(timeSec * 6.5) * 0.65;
 
-    // 1. Sync & Animate 3D Bar Fighters
+    // 1. Sync & Animate Pre-Warmed 3D Bar Fighters
     const activeEnemyIds = new Set<number>();
-    for (const e of brawl.enemies) {
-      activeEnemyIds.add(e.id);
-      let rig = this.fighterRigs.get(e.id);
-      if (!rig) {
-        rig = this.createFighterRig(e.role);
-        this.fighterRigs.set(e.id, rig);
+    for (const e of brawl.enemies) activeEnemyIds.add(e.id);
+    for (const rig of this.fighterPool) {
+      if (rig.assignedEnemyId !== null && !activeEnemyIds.has(rig.assignedEnemyId)) {
+        rig.assignedEnemyId = null;
+        rig.root.visible = false;
       }
+    }
+    for (const e of brawl.enemies) {
+      let rig = this.fighterPool.find((r) => r.assignedEnemyId === e.id);
+      if (!rig) {
+        rig = this.fighterPool.find((r) => r.role === e.role && r.assignedEnemyId === null);
+        if (!rig) {
+          rig = this.createFighterRig(e.role);
+          this.fighterPool.push(rig);
+        }
+        rig.assignedEnemyId = e.id;
+      }
+      rig.root.visible = true;
       this.animateFighter(rig, e, timeSec);
     }
-    for (const [id, rig] of this.fighterRigs) {
-      if (!activeEnemyIds.has(id)) {
-        this.worldGroup.remove(rig.root);
-        this.fighterRigs.delete(id);
+
+    // 2. Sync Pre-Warmed Glowing 3D Bar Weapon Pickups
+    const activePickupIds = new Set<number>();
+    for (const p of brawl.pickups) activePickupIds.add(p.id);
+    for (const entry of this.pickupPool) {
+      if (entry.assignedPickupId !== null && !activePickupIds.has(entry.assignedPickupId)) {
+        entry.assignedPickupId = null;
+        entry.group.visible = false;
+        entry.ring.visible = false;
       }
     }
-
-    // 2. Sync Glowing 3D Bar Weapon Pickups
-    const activePickupIds = new Set<number>();
     for (const p of brawl.pickups) {
-      activePickupIds.add(p.id);
-      let entry = this.pickupMeshes.get(p.id);
+      let entry = this.pickupPool.find((e) => e.assignedPickupId === p.id);
       if (!entry) {
-        const group = new THREE.Group();
-        const mesh = this.createWeaponMesh(p.kind, p.kind === 'chalk' ? 2.1 : p.kind === 'bottle' ? 1.45 : 0.9);
-        if (p.kind === 'cue') mesh.rotation.z = 0.55;
-        group.add(mesh);
-
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.24, 0.32, 24),
-          new THREE.MeshBasicMaterial({
-            color: 0x38bdf8,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.72,
-          }),
-        );
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.y = 0.02;
-        this.worldGroup.add(group, ring);
-        entry = { group, ring };
-        this.pickupMeshes.set(p.id, entry);
+        entry = this.pickupPool.find((e) => e.kind === p.kind && e.assignedPickupId === null);
+        if (!entry) {
+          entry = this.createPooledPickup(p.kind);
+          this.pickupPool.push(entry);
+        }
+        entry.assignedPickupId = p.id;
       }
 
       entry.group.visible = !p.taken;
       entry.ring.visible = !p.taken;
       if (!p.taken) {
         const hover = 0.55 + Math.sin(timeSec * 3.4 + p.id) * 0.07;
-        entry.group.position.set(p.x, p.kind === 'stool' ? 0.32 + Math.sin(timeSec * 3.4 + p.id) * 0.04 : hover, p.z);
+        entry.group.position.set(
+          p.x,
+          p.kind === 'stool' ? 0.32 + Math.sin(timeSec * 3.4 + p.id) * 0.04 : hover,
+          p.z,
+        );
         entry.group.rotation.y = timeSec * 1.35 + p.id;
         entry.ring.position.set(p.x, 0.025, p.z);
         const s = 0.94 + Math.sin(timeSec * 5 + p.id) * 0.1;
         entry.ring.scale.setScalar(s);
       }
     }
-    for (const [id, entry] of this.pickupMeshes) {
-      if (!activePickupIds.has(id)) {
-        this.worldGroup.remove(entry.group, entry.ring);
-        this.pickupMeshes.delete(id);
-      }
-    }
 
-    // 3. Sync Flying Thrown Bar Projectiles
+    // 3. Sync Pre-Warmed Flying Thrown Bar Projectiles
     const activeProjIds = new Set<number>();
-    for (const proj of brawl.projectiles) {
-      activeProjIds.add(proj.id);
-      let mesh = this.projectileMeshes.get(proj.id);
-      if (!mesh) {
-        mesh = this.createWeaponMesh(
-          proj.kind,
-          proj.kind === 'chalk' ? 1.85 : proj.kind === 'bottle' ? 1.3 : 0.85,
-        );
-        this.worldGroup.add(mesh);
-        this.projectileMeshes.set(proj.id, mesh);
+    for (const proj of brawl.projectiles) activeProjIds.add(proj.id);
+    for (const entry of this.projectilePool) {
+      if (entry.assignedProjId !== null && !activeProjIds.has(entry.assignedProjId)) {
+        entry.assignedProjId = null;
+        entry.mesh.visible = false;
       }
-      mesh.position.set(proj.x, proj.y, proj.z);
-      mesh.rotation.set(proj.rotX, 0, proj.rotZ);
     }
-    for (const [id, mesh] of this.projectileMeshes) {
-      if (!activeProjIds.has(id)) {
-        this.worldGroup.remove(mesh);
-        this.projectileMeshes.delete(id);
+    for (const proj of brawl.projectiles) {
+      let entry = this.projectilePool.find((e) => e.assignedProjId === proj.id);
+      if (!entry) {
+        entry = this.projectilePool.find(
+          (e) => e.kind === proj.kind && e.assignedProjId === null,
+        );
+        if (!entry) {
+          entry = this.createPooledProjectile(proj.kind);
+          this.projectilePool.push(entry);
+        }
+        entry.assignedProjId = proj.id;
       }
+      entry.mesh.visible = true;
+      entry.mesh.position.set(proj.x, proj.y, proj.z);
+      entry.mesh.rotation.set(proj.rotX, 0, proj.rotZ);
     }
 
     // 4. Animate First-Person Hands & Held Bar Weapon
     this.animateFirstPersonHands(brawl, walkBobPhase, timeSec);
 
-    // 5. Update 3D Brawl FX Particles
-    for (let i = this.particles.length - 1; i >= 0; i -= 1) {
-      const pt = this.particles[i];
+    // 5. Update Pooled 3D Brawl FX Particles (zero runtime allocations!)
+    for (let i = 0; i < this.particlePool.length; i += 1) {
+      const pt = this.particlePool[i];
+      if (!pt.active) continue;
       pt.life -= dt;
       if (pt.life <= 0) {
-        this.worldGroup.remove(pt.mesh);
-        (pt.mesh.material as THREE.Material).dispose();
-        this.particles.splice(i, 1);
+        pt.active = false;
+        pt.mesh.visible = false;
         continue;
       }
       pt.mesh.position.x += pt.vx * dt;
@@ -604,7 +774,7 @@ export class BrawlVisuals3D {
       pt.mesh.rotation.x += pt.rotSpeed * dt;
       pt.mesh.rotation.y += pt.rotSpeed * 0.7 * dt;
       const ratio = Math.max(0, pt.life / pt.maxLife);
-      (pt.mesh.material as THREE.MeshBasicMaterial).opacity = ratio * 0.9;
+      pt.mat.opacity = ratio * 0.9;
     }
   }
 
@@ -708,7 +878,6 @@ export class BrawlVisuals3D {
     const idleX = Math.sin(timeSec * 3.1) * 0.008;
     const idleY = Math.cos(timeSec * 6.2) * 0.009 + Math.sin(walkBobPhase) * 0.014;
 
-    // Base guard positions
     let lx = -0.26 + idleX;
     let ly = -0.27 + idleY;
     let lz = -0.45;
@@ -721,7 +890,6 @@ export class BrawlVisuals3D {
     let rRotX = 0;
     let rRotZ = 0.14;
 
-    // Duck lowers fists slightly & tilts guard
     if (brawl.isDucking) {
       ly -= 0.06;
       ry -= 0.06;
@@ -729,7 +897,6 @@ export class BrawlVisuals3D {
       rRotZ += 0.16;
     }
 
-    // Block snaps both forearms tightly up across your center field!
     if (brawl.isBlocking) {
       lx = -0.12;
       ly = -0.13;
@@ -744,7 +911,6 @@ export class BrawlVisuals3D {
       rRotZ = 0.42;
     }
 
-    // Active punch / weapon swing / throw animation
     if (brawl.playerAttackTimer > 0) {
       const t = 1 - brawl.playerAttackTimer / Math.max(0.01, brawl.playerAttackDuration);
       const thrust = Math.sin(t * Math.PI);
@@ -781,33 +947,35 @@ export class BrawlVisuals3D {
     this.fpRightArm.rotation.set(rRotX, -0.18, rRotZ);
   }
 
-  private clearDynamicEntities(): void {
-    for (const rig of this.fighterRigs.values()) {
-      this.worldGroup.remove(rig.root);
+  private hidePooledEntities(): void {
+    for (const rig of this.fighterPool) {
+      rig.assignedEnemyId = null;
+      rig.root.visible = false;
     }
-    this.fighterRigs.clear();
-
-    for (const entry of this.pickupMeshes.values()) {
-      this.worldGroup.remove(entry.group, entry.ring);
+    for (const entry of this.pickupPool) {
+      entry.assignedPickupId = null;
+      entry.group.visible = false;
+      entry.ring.visible = false;
     }
-    this.pickupMeshes.clear();
-
-    for (const mesh of this.projectileMeshes.values()) {
-      this.worldGroup.remove(mesh);
+    for (const entry of this.projectilePool) {
+      entry.assignedProjId = null;
+      entry.mesh.visible = false;
     }
-    this.projectileMeshes.clear();
-
-    for (const pt of this.particles) {
-      this.worldGroup.remove(pt.mesh);
-      (pt.mesh.material as THREE.Material).dispose();
+    for (const pt of this.particlePool) {
+      pt.active = false;
+      pt.mesh.visible = false;
     }
-    this.particles = [];
   }
 
   public dispose(): void {
-    this.clearDynamicEntities();
+    this.hidePooledEntities();
     this.sparkGeo.dispose();
     this.shardGeo.dispose();
     this.chalkPuffGeo.dispose();
+    this.pickupRingGeo.dispose();
+    this.pickupRingMat.dispose();
+    for (const pt of this.particlePool) {
+      pt.mat.dispose();
+    }
   }
 }

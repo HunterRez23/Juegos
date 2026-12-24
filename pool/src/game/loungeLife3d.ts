@@ -417,10 +417,11 @@ export class LoungeLife3D {
     const jb = new THREE.Group();
     jb.position.set(JUKEBOX_POS.x, 0, JUKEBOX_POS.z);
 
-    const walnutMat = new THREE.MeshPhysicalMaterial({
+    const walnutMat = new THREE.MeshStandardMaterial({
       color: 0x4a2614,
-      roughness: 0.28,
-      clearcoat: 0.72,
+      roughness: 0.24,
+      metalness: 0.08,
+      envMapIntensity: 1.35,
     });
     const chromeMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,

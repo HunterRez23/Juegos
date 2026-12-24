@@ -16,7 +16,9 @@ export interface BottleSpec {
 /**
  * Shared sculpted LatheGeometry glass bottle & foamy pint builder:
  * Reuses smooth 22-segment glass profiles, translucent liquid cores, foil neck capsules,
- * cork/crown caps, and crisp vintage spirit labels across all 42+ bar bottles & brawl props!
+ * cork/crown caps, crisp vintage spirit labels, AND cached PBR materials & geometries
+ * across all 45+ bar bottles, pints, and Bar Brawl props (eliminating 180+ duplicate
+ * MeshPhysicalMaterial shader instances on startup!).
  */
 export class BarBottleLibrary {
   private readonly outerGeos: Record<BottleStyleKind, THREE.LatheGeometry>;
@@ -28,11 +30,62 @@ export class BarBottleLibrary {
   private readonly capY: Record<BottleStyleKind, number>;
   private readonly labelMats: THREE.MeshStandardMaterial[];
 
+  // Shared cap & foamy-pint geometries (allocated once, reused everywhere)
+  private readonly decanterStopperGeo = new THREE.SphereGeometry(0.02, 12, 10);
+  private readonly beerCapGeo = new THREE.CylinderGeometry(0.0155, 0.016, 0.009, 14);
+  private readonly corkCapGeo = new THREE.CylinderGeometry(0.019, 0.017, 0.02, 14);
+
+  private readonly coasterGeo = new THREE.CylinderGeometry(0.044, 0.044, 0.004, 16);
+  private readonly pintGlassGeo = new THREE.CylinderGeometry(0.039, 0.028, 0.145, 16, 1, true);
+  private readonly pintBeerGeo = new THREE.CylinderGeometry(0.0355, 0.0255, 0.106, 16);
+  private readonly pintFoamGeo = new THREE.CylinderGeometry(0.037, 0.0355, 0.024, 16);
+
+  // Cached fast MeshStandardMaterials (sleek HDR envMap reflections, zero clearcoat shader bloat!)
+  private readonly liquidMats = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly glassMats = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly foilMats = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly metalCapMats = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly corkCapMats = new Map<number, THREE.MeshStandardMaterial>();
+
+  private readonly stopperMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.05,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.84,
+    envMapIntensity: 2.2,
+  });
+  private readonly coasterMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2314,
+    roughness: 0.8,
+  });
+  private readonly pintGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.05,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.36,
+    side: THREE.DoubleSide,
+    envMapIntensity: 2.0,
+  });
+  private readonly pintBeerMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    roughness: 0.14,
+    metalness: 0.04,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.16,
+    envMapIntensity: 1.4,
+  });
+  private readonly pintFoamMat = new THREE.MeshStandardMaterial({
+    color: 0xfffbeb,
+    roughness: 0.88,
+  });
+
   constructor() {
     const lathe = (pts: [number, number][]) =>
       new THREE.LatheGeometry(
         pts.map(([r, y]) => new THREE.Vector2(r, y)),
-        22,
+        20,
       );
 
     // 1. Broad-shouldered Kentucky Bourbon / Whiskey Bottle
@@ -182,38 +235,90 @@ export class BarBottleLibrary {
     );
   }
 
+  private getLiquidMat(hex: number): THREE.MeshStandardMaterial {
+    let mat = this.liquidMats.get(hex);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness: 0.14,
+        metalness: 0.04,
+        emissive: hex,
+        emissiveIntensity: 0.11,
+        envMapIntensity: 1.45,
+      });
+      this.liquidMats.set(hex, mat);
+    }
+    return mat;
+  }
+
+  private getGlassMat(hex: number): THREE.MeshStandardMaterial {
+    let mat = this.glassMats.get(hex);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness: 0.055,
+        metalness: 0.14,
+        transparent: true,
+        opacity: 0.62,
+        envMapIntensity: 2.15,
+      });
+      this.glassMats.set(hex, mat);
+    }
+    return mat;
+  }
+
+  private getFoilMat(hex: number): THREE.MeshStandardMaterial {
+    let mat = this.foilMats.get(hex);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: hex,
+        metalness: 0.82,
+        roughness: 0.24,
+      });
+      this.foilMats.set(hex, mat);
+    }
+    return mat;
+  }
+
+  private getMetalCapMat(hex: number): THREE.MeshStandardMaterial {
+    let mat = this.metalCapMats.get(hex);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: hex,
+        metalness: 0.88,
+        roughness: 0.22,
+      });
+      this.metalCapMats.set(hex, mat);
+    }
+    return mat;
+  }
+
+  private getCorkCapMat(hex: number): THREE.MeshStandardMaterial {
+    let mat = this.corkCapMats.get(hex);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: hex,
+        roughness: 0.48,
+        metalness: 0.08,
+      });
+      this.corkCapMats.set(hex, mat);
+    }
+    return mat;
+  }
+
   public createBottle(spec: BottleSpec): THREE.Group {
     const g = new THREE.Group();
     const { style } = spec;
 
     // 1. Rich glowing inner spirit liquid (shows through translucent glass!)
-    const liquidMat = new THREE.MeshPhysicalMaterial({
-      color: spec.liquidHex,
-      roughness: 0.14,
-      metalness: 0.02,
-      clearcoat: 0.85,
-      emissive: spec.liquidHex,
-      emissiveIntensity: 0.08,
-    });
-    const liquid = new THREE.Mesh(this.liquidGeos[style], liquidMat);
+    const liquid = new THREE.Mesh(this.liquidGeos[style], this.getLiquidMat(spec.liquidHex));
     if (spec.fillRatio && spec.fillRatio < 1) {
       liquid.scale.y = Math.max(0.35, spec.fillRatio);
     }
     g.add(liquid);
 
-    // 2. Sculpted glossy outer glass shell with crisp specular highlights!
-    const glassMat = new THREE.MeshPhysicalMaterial({
-      color: spec.glassHex,
-      roughness: 0.06,
-      metalness: 0.04,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.035,
-      transparent: true,
-      opacity: 0.62,
-      reflectivity: 1.0,
-      envMapIntensity: 1.85,
-    });
-    const glass = new THREE.Mesh(this.outerGeos[style], glassMat);
+    // 2. Sculpted glossy outer glass shell with crisp HDR specular highlights!
+    const glass = new THREE.Mesh(this.outerGeos[style], this.getGlassMat(spec.glassHex));
     g.add(glass);
 
     // 3. Vintage wrapped spirit label facing forward (+Z)
@@ -225,44 +330,20 @@ export class BarBottleLibrary {
     g.add(label);
 
     // 4. Metallic neck foil sleeve + stopper/cork/crown cap
-    const foilMat = new THREE.MeshStandardMaterial({
-      color: spec.foilHex,
-      metalness: 0.82,
-      roughness: 0.24,
-    });
-    const foil = new THREE.Mesh(this.foilGeos[style], foilMat);
+    const foil = new THREE.Mesh(this.foilGeos[style], this.getFoilMat(spec.foilHex));
     foil.position.y = this.foilY[style];
     g.add(foil);
 
     if (style === 'decanter') {
-      // Crystal sphere stopper
-      const stopper = new THREE.Mesh(
-        new THREE.SphereGeometry(0.02, 12, 10),
-        new THREE.MeshPhysicalMaterial({
-          color: 0xf8fafc,
-          roughness: 0.04,
-          clearcoat: 1,
-          transparent: true,
-          opacity: 0.85,
-          envMapIntensity: 2.0,
-        }),
-      );
+      const stopper = new THREE.Mesh(this.decanterStopperGeo, this.stopperMat);
       stopper.position.y = this.capY[style];
       g.add(stopper);
     } else if (style === 'beer') {
-      // Crimped metallic crown cap
-      const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0155, 0.016, 0.009, 14),
-        new THREE.MeshStandardMaterial({ color: spec.capHex, metalness: 0.88, roughness: 0.22 }),
-      );
+      const cap = new THREE.Mesh(this.beerCapGeo, this.getMetalCapMat(spec.capHex));
       cap.position.y = this.capY[style];
       g.add(cap);
     } else {
-      // Wooden bar-top cork stopper
-      const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.019, 0.017, 0.02, 14),
-        new THREE.MeshStandardMaterial({ color: spec.capHex, roughness: 0.48, metalness: 0.08 }),
-      );
+      const cap = new THREE.Mesh(this.corkCapGeo, this.getCorkCapMat(spec.capHex));
       cap.position.y = this.capY[style];
       g.add(cap);
     }
@@ -275,42 +356,16 @@ export class BarBottleLibrary {
    */
   public createFoamyPint(): THREE.Group {
     const g = new THREE.Group();
-    const coaster = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.044, 0.044, 0.004, 16),
-      new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.8 }),
-    );
+    const coaster = new THREE.Mesh(this.coasterGeo, this.coasterMat);
     coaster.position.y = 0.002;
 
-    const glass = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.039, 0.028, 0.145, 16, 1, true),
-      new THREE.MeshPhysicalMaterial({
-        color: 0xffffff,
-        roughness: 0.06,
-        clearcoat: 1,
-        transparent: true,
-        opacity: 0.36,
-        side: THREE.DoubleSide,
-        envMapIntensity: 1.8,
-      }),
-    );
+    const glass = new THREE.Mesh(this.pintGlassGeo, this.pintGlassMat);
     glass.position.y = 0.076;
 
-    const beer = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0355, 0.0255, 0.106, 16),
-      new THREE.MeshPhysicalMaterial({
-        color: 0xd97706,
-        roughness: 0.14,
-        clearcoat: 0.9,
-        emissive: 0xb45309,
-        emissiveIntensity: 0.14,
-      }),
-    );
+    const beer = new THREE.Mesh(this.pintBeerGeo, this.pintBeerMat);
     beer.position.y = 0.058;
 
-    const foam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.037, 0.0355, 0.024, 16),
-      new THREE.MeshStandardMaterial({ color: 0xfffbeb, roughness: 0.88 }),
-    );
+    const foam = new THREE.Mesh(this.pintFoamGeo, this.pintFoamMat);
     foam.position.y = 0.123;
 
     g.add(coaster, glass, beer, foam);

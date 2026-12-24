@@ -245,10 +245,36 @@ export class PoolScene3D {
     this.buildLoungeRoom();
     this.buildCueStick();
     this.buildAimAndOverlays();
-    this.brawlVisuals = new BrawlVisuals3D(this.scene, this.camera);
+    this.brawlVisuals = new BrawlVisuals3D(this.scene, this.camera, this.bottleLib);
     this.loungeLife = new LoungeLife3D(this.scene);
     for (const lt of this.pendingLiveTables) {
       this.loungeLife.registerLiveTable(lt.slot, lt.x, lt.z, lt.balls);
+    }
+
+    // Pre-compile every WebGL shader program (room + balls + brawl fighters, weapons & FX)
+    // once up front so starting a Bar Brawl NEVER freezes the browser mid-game!
+    this.prewarmShaders();
+  }
+
+  private prewarmShaders(): void {
+    const prevBallVis: boolean[] = [];
+    for (const mesh of this.ballMeshes.values()) {
+      prevBallVis.push(mesh.visible);
+      mesh.visible = true;
+    }
+    this.ghostBallMesh.visible = true;
+    this.aimCueBeam.visible = true;
+    this.brawlVisuals.setPrecompileVisible(true);
+
+    this.renderer.compile(this.scene, this.camera);
+
+    this.brawlVisuals.setPrecompileVisible(false);
+    this.ghostBallMesh.visible = false;
+    this.aimCueBeam.visible = false;
+
+    let idx = 0;
+    for (const mesh of this.ballMeshes.values()) {
+      mesh.visible = prevBallVis[idx++] ?? false;
     }
   }
 
@@ -692,7 +718,7 @@ export class PoolScene3D {
     const keyLight = new THREE.DirectionalLight(0xfff6e4, 1.25);
     keyLight.position.set(0.22, 3.7, 0.16);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 1.0;
     keyLight.shadow.camera.far = 6.8;
     keyLight.shadow.camera.left = -2.2;
@@ -703,20 +729,18 @@ export class PoolScene3D {
     keyLight.shadow.normalBias = 0.004;
     this.scene.add(keyLight);
 
-    // 3 focused pool-table chandelier SpotLights casting clean natural light over your playable table
-    for (const lx of [-0.74, 0, 0.74]) {
-      const spot = new THREE.SpotLight(0xfff3dc, 3.5, 5.8, Math.PI * 0.38, 0.75, 1.35);
-      spot.position.set(lx, 2.36, 0);
+    // 2 wide overlapping chandelier SpotLights casting even natural light over your playable table
+    for (const lx of [-0.58, 0.58]) {
+      const spot = new THREE.SpotLight(0xfff3dc, 4.3, 6.2, Math.PI * 0.44, 0.78, 1.3);
+      spot.position.set(lx, 2.38, 0);
       spot.target.position.set(lx, TABLE_Y, 0);
       this.scene.add(spot);
       this.scene.add(spot.target);
     }
 
     // Warm lively bar & neighboring hall illumination so every background table & the bar glow warmly!
-    const barLightLeft = new THREE.PointLight(0xffcf82, 4.2, 11.5, 1.35);
-    barLightLeft.position.set(-2.1, 2.65, -4.9);
-    const barLightRight = new THREE.PointLight(0xffcf82, 4.2, 11.5, 1.35);
-    barLightRight.position.set(2.1, 2.65, -4.9);
+    const barLight = new THREE.PointLight(0xffcf82, 5.6, 14.5, 1.25);
+    barLight.position.set(0, 2.75, -4.75);
 
     const leftWingLight = new THREE.PointLight(0xfff2d6, 4.8, 10.5, 1.35);
     leftWingLight.position.set(-5.45, 2.26, -0.35);
@@ -729,8 +753,7 @@ export class PoolScene3D {
     frontHallRight.position.set(4.15, 2.28, 4.45);
 
     this.scene.add(
-      barLightLeft,
-      barLightRight,
+      barLight,
       leftWingLight,
       rightWingLight,
       frontHallLeft,
@@ -778,16 +801,14 @@ export class PoolScene3D {
       envMapIntensity: 0.35,
     });
     const bgWoodMaps = createWoodMaps(theme.railWoodMid, theme.railWoodDark, false);
-    const bgRailWoodMat = new THREE.MeshPhysicalMaterial({
+    const bgRailWoodMat = new THREE.MeshStandardMaterial({
       map: bgWoodMaps.map,
       bumpMap: bgWoodMaps.bumpMap,
       bumpScale: 0.0045,
       roughnessMap: bgWoodMaps.roughnessMap,
-      roughness: 0.36,
-      metalness: 0.04,
-      clearcoat: 0.62,
-      clearcoatRoughness: 0.18,
-      envMapIntensity: 1.05,
+      roughness: 0.3,
+      metalness: 0.06,
+      envMapIntensity: 1.15,
     });
     const bgHardwareMat = new THREE.MeshStandardMaterial({
       color: theme.hardwareMetal,
@@ -963,15 +984,17 @@ export class PoolScene3D {
 
     // Authentic 2-tone spliced cue stick resting across the beveled rail
     const cueGroup = new THREE.Group();
-    const shaftMat = new THREE.MeshPhysicalMaterial({
+    const shaftMat = new THREE.MeshStandardMaterial({
       color: 0xe6c79c,
       roughness: 0.24,
-      clearcoat: 0.72,
+      metalness: 0.05,
+      envMapIntensity: 1.1,
     });
-    const buttMat = new THREE.MeshPhysicalMaterial({
+    const buttMat = new THREE.MeshStandardMaterial({
       map: opts.cueButtTex,
       roughness: 0.22,
-      clearcoat: 0.85,
+      metalness: 0.08,
+      envMapIntensity: 1.15,
     });
     const tipMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.85 });
     const ferruleMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 });
@@ -996,12 +1019,11 @@ export class PoolScene3D {
     g.add(cueGroup);
 
     // Matching 3-Dome Glossy Tiffany-Glass & Brushed-Brass Billiard Chandelier (hero quality!)
-    const shadeMat = new THREE.MeshPhysicalMaterial({
+    const shadeMat = new THREE.MeshStandardMaterial({
       color: opts.shadeColor,
-      roughness: 0.16,
-      metalness: 0.12,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
+      roughness: 0.14,
+      metalness: 0.18,
+      envMapIntensity: 1.5,
       side: THREE.FrontSide,
     });
     const shadeInnerMat = new THREE.MeshBasicMaterial({ color: 0xfff3d4, side: THREE.BackSide });
@@ -1322,15 +1344,17 @@ export class PoolScene3D {
 
     // 4. FULL CRAFT BAR COUNTER, SUSPENDED GLASS RACK & BACK-BAR DISPLAY (z = -4.85 .. -6.8)
     const barGroup = new THREE.Group();
-    const barWoodMat = new THREE.MeshPhysicalMaterial({
+    const barWoodMat = new THREE.MeshStandardMaterial({
       map: wainscotMaps.map,
-      roughness: 0.3,
-      clearcoat: 0.65,
+      roughness: 0.26,
+      metalness: 0.06,
+      envMapIntensity: 1.15,
     });
-    const barTopMat = new THREE.MeshPhysicalMaterial({
+    const barTopMat = new THREE.MeshStandardMaterial({
       color: 0xe6dbc9,
-      roughness: 0.16,
-      clearcoat: 0.9,
+      roughness: 0.14,
+      metalness: 0.08,
+      envMapIntensity: 1.45,
     });
 
     // Main 7.8m walnut front bar counter + cream-stone top + brass foot rail + floor contact shadow
@@ -1365,12 +1389,13 @@ export class PoolScene3D {
       barGroup.add(rod);
     }
 
-    const glassMat = new THREE.MeshPhysicalMaterial({
+    const glassMat = new THREE.MeshStandardMaterial({
       color: 0xfff8e7,
       transparent: true,
       opacity: 0.55,
-      roughness: 0.08,
-      clearcoat: 1,
+      roughness: 0.06,
+      metalness: 0.14,
+      envMapIntensity: 2.0,
     });
     const stemBowlGeo = new THREE.CylinderGeometry(0.028, 0.014, 0.08, 10);
     for (let gx = -2.9; gx <= 2.91; gx += 0.26) {
@@ -1424,6 +1449,8 @@ export class PoolScene3D {
 
     // 7 Sculpted Caramel-Leather Bar Stools with Curved Low Backrests & Floor Contact Shadows!
     const stoolBackGeo = new THREE.CylinderGeometry(0.205, 0.205, 0.14, 18, 1, true, Math.PI * 0.72, Math.PI * 0.56);
+    const leatherCaramelDoubleMat = leatherCaramelMat.clone();
+    leatherCaramelDoubleMat.side = THREE.DoubleSide;
     for (let i = 0; i < 7; i += 1) {
       const sx = -3.0 + i * 1.0;
       const stool = new THREE.Group();
@@ -1437,9 +1464,7 @@ export class PoolScene3D {
       ring.position.y = 0.25;
       const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.185, 0.085, 20), leatherCaramelMat);
       seat.position.y = 0.74;
-      const back = new THREE.Mesh(stoolBackGeo, leatherCaramelMat);
-      back.material = leatherCaramelMat.clone();
-      back.material.side = THREE.DoubleSide;
+      const back = new THREE.Mesh(stoolBackGeo, leatherCaramelDoubleMat);
       back.position.y = 0.86;
       back.rotation.y = Math.PI;
       stool.add(base, post, ring, seat, back);
@@ -1733,10 +1758,11 @@ export class PoolScene3D {
     }
 
     // 8. High-Top Cocktail Tables with Sculpted Brass Dome Lamps, Drinks & Floor Shadows
-    const bistroTopMat = new THREE.MeshPhysicalMaterial({
+    const bistroTopMat = new THREE.MeshStandardMaterial({
       color: 0x4b2e1b,
-      roughness: 0.22,
-      clearcoat: 0.78,
+      roughness: 0.2,
+      metalness: 0.08,
+      envMapIntensity: 1.3,
     });
     for (const [tx, tz] of [
       [-3.45, -2.5],
@@ -2588,12 +2614,13 @@ export class PoolScene3D {
     // Translucent 3D Frosted Glass Ghost-Ball Sphere at exact contact point!
     this.ghostBallMesh = new THREE.Mesh(
       new THREE.SphereGeometry(BALL_R_3D * 0.98, 24, 18),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.MeshStandardMaterial({
         color: 0xffffff,
         transparent: true,
         opacity: 0.28,
-        roughness: 0.12,
-        clearcoat: 1.0,
+        roughness: 0.1,
+        metalness: 0.1,
+        envMapIntensity: 1.6,
         depthWrite: false,
       }),
     );
