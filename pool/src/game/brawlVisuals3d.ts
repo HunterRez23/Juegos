@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BarBottleLibrary } from './barBottles3d';
 import {
   BrawlEnemyRole,
   BrawlEnemyState,
@@ -56,10 +57,11 @@ export class BrawlVisuals3D {
   private fpRightArm!: THREE.Group;
   private fpWeapons: Record<Exclude<BrawlWeaponKind, 'fists'>, THREE.Group>;
 
-  // Shared particle geometries
+  // Shared particle geometries & realistic bottle builder
   private sparkGeo = new THREE.OctahedronGeometry(0.028, 0);
   private shardGeo = new THREE.TetrahedronGeometry(0.024, 0);
   private chalkPuffGeo = new THREE.SphereGeometry(0.065, 8, 8);
+  private bottleLib = new BarBottleLibrary();
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.worldGroup.visible = false;
@@ -180,24 +182,17 @@ export class BrawlVisuals3D {
         g.add(leg);
       }
     } else if (kind === 'bottle') {
-      const glassMat = new THREE.MeshPhysicalMaterial({
-        color: 0xb45309,
-        roughness: 0.12,
-        metalness: 0.05,
-        transmission: 0.35,
-        clearcoat: 1.0,
+      // Authentic sculpted long-neck craft amber beer bottle with vintage Breakpoint IPA label & crown cap!
+      const b = this.bottleLib.createBottle({
+        style: 'beer',
+        glassHex: 0x92400e,
+        liquidHex: 0xd97706,
+        foilHex: 0xd4a64a,
+        capHex: 0xfacc15,
+        labelIdx: 5,
       });
-      const labelMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.6 });
-      const capMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.8, roughness: 0.25 });
-
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.044, 0.16, 12), glassMat);
-      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.036, 0.11, 12), glassMat);
-      neck.position.y = 0.13;
-      const label = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.072, 12), labelMat);
-      label.position.y = -0.005;
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.016, 10), capMat);
-      cap.position.y = 0.19;
-      g.add(body, neck, label, cap);
+      b.position.y = -0.11;
+      g.add(b);
     } else {
       const chalkMat = new THREE.MeshStandardMaterial({
         color: 0x0ea5e9,

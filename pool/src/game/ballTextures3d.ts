@@ -1062,3 +1062,67 @@ export function createClubPosterTexture(
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+
+/**
+ * Generates crisp vintage craft spirit & beer bottle label textures wrapped onto sculpted glass bottles.
+ */
+export function createBottleLabelTexture(opts: {
+  brand: string;
+  sub: string;
+  bgHex: string;
+  borderHex: string;
+  textHex: string;
+  accentHex: string;
+}): THREE.CanvasTexture {
+  const w = 256;
+  const h = 160;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = opts.bgHex;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle vintage paper grain
+  for (let i = 0; i < 160; i += 1) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.04)';
+    ctx.fillRect((i * 47) % w, (i * 31) % h, 4, 2);
+  }
+
+  // Ornate double-line label border
+  ctx.strokeStyle = opts.borderHex;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(10, 10, w - 20, h - 20);
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(18, 18, w - 36, h - 36);
+
+  // Small vintage crest diamond at top center
+  ctx.fillStyle = opts.accentHex;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.5, 24);
+  ctx.lineTo(w * 0.5 + 11, 35);
+  ctx.lineTo(w * 0.5, 46);
+  ctx.lineTo(w * 0.5 - 11, 35);
+  ctx.closePath();
+  ctx.fill();
+
+  // Brand headline + spirit subtitle
+  ctx.fillStyle = opts.textHex;
+  ctx.font = '800 28px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(opts.brand, w * 0.5, 82);
+
+  ctx.fillStyle = opts.accentHex;
+  ctx.fillRect(w * 0.25, 102, w * 0.5, 2);
+
+  ctx.fillStyle = opts.textHex;
+  ctx.font = '700 14px "Outfit", sans-serif';
+  ctx.fillText(opts.sub, w * 0.5, 122);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

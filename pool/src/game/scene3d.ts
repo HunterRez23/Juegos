@@ -16,10 +16,11 @@ import {
   createWoodMaps,
   WoodPbrMaps,
 } from './ballTextures3d';
+import { BarBottleLibrary, BottleSpec } from './barBottles3d';
 import { BrawlEvent, BrawlSessionState } from './brawl';
 import { BrawlVisuals3D } from './brawlVisuals3d';
 import { resolveLoungeFloorPos } from './loungeBounds';
-import { LoungeLife3D } from './loungeLife3d';
+import { AmbientPoolBall, LoungeLife3D } from './loungeLife3d';
 import { CueSkinDef, JukeboxTrackId } from './progression';
 import {
   BALL_R,
@@ -195,6 +196,13 @@ export class PoolScene3D {
   private shotStandBlend = 0;
   private brawlVisuals!: BrawlVisuals3D;
   private loungeLife!: LoungeLife3D;
+  private bottleLib = new BarBottleLibrary();
+  private pendingLiveTables: {
+    slot: 0 | 1;
+    x: number;
+    z: number;
+    balls: AmbientPoolBall[];
+  }[] = [];
 
   public readonly camRig: CameraRigState = {
     mode: 'walk',
@@ -239,6 +247,9 @@ export class PoolScene3D {
     this.buildAimAndOverlays();
     this.brawlVisuals = new BrawlVisuals3D(this.scene, this.camera);
     this.loungeLife = new LoungeLife3D(this.scene);
+    for (const lt of this.pendingLiveTables) {
+      this.loungeLife.registerLiveTable(lt.slot, lt.x, lt.z, lt.balls);
+    }
   }
 
   public resize(width: number, height: number): void {
@@ -739,6 +750,7 @@ export class PoolScene3D {
     themeId: TableTheme['id'];
     shadeColor: number;
     layout: 'nineMid' | 'racked8' | 'endgame8' | 'scatter8';
+    liveSlot?: 0 | 1;
     roomH: number;
     brassMat: THREE.Material;
     shadowMat: THREE.Material;
@@ -826,6 +838,7 @@ export class PoolScene3D {
     // Helper: place authentic HD numbered/striped phenolic pool balls with contact AO shadows!
     const bShGeo = new THREE.PlaneGeometry(BALL_R_3D * 2.5, BALL_R_3D * 2.5);
     bShGeo.rotateX(-Math.PI / 2);
+    const ambientBalls: AmbientPoolBall[] = [];
     const placeBgBall = (id: number, slateX: number, slateY: number, rotSeed: number) => {
       const mat = this.ballMaterials.get(id);
       if (!mat) return;
@@ -840,6 +853,21 @@ export class PoolScene3D {
       const bsh = new THREE.Mesh(bShGeo, opts.shadowMat);
       bsh.position.set(wPos.x, TABLE_Y + 0.0022, wPos.z);
       g.add(mesh, bsh);
+      ambientBalls.push({
+        id,
+        mesh,
+        shadow: bsh,
+        x: slateX,
+        y: slateY,
+        homeX: slateX,
+        homeY: slateY,
+        vx: 0,
+        vy: 0,
+        pocketed: false,
+        dropping: false,
+        dropT: 0,
+        pocketIdx: 0,
+      });
     };
 
     // Helper: sculpted 3D wooden triangle rack frame
@@ -869,25 +897,20 @@ export class PoolScene3D {
 
     // Handcrafted realistic billiards storytelling layouts (zero overlaps, real numbered balls!)
     if (opts.layout === 'racked8') {
-      // Fresh 15-ball 8-ball triangle inside a 3D wooden rack + cue ball ready to break!
-      const rackOrder = [1, 9, 2, 10, 8, 3, 11, 4, 12, 5, 13, 6, 14, 7, 15];
-      const footX = PLAY_W * 0.75;
-      const footY = PLAY_H * 0.5;
-      const dx = BALL_R * Math.sqrt(3) + 0.6;
-      const dy = BALL_R * 2 + 0.6;
-      let idx = 0;
-      for (let col = 0; col < 5; col += 1) {
-        for (let row = 0; row <= col; row += 1) {
-          const id = rackOrder[idx++];
-          placeBgBall(id, footX + col * dx, footY + (row - col * 0.5) * dy, id * 0.9);
-        }
-      }
-      placeBgBall(0, HEAD_STRING_X - 28, PLAY_H * 0.46, 0.3);
-
-      const rackMesh = buildWoodTriangleRack();
-      const centerW = slateToWorld(footX + dx * 2.55, footY, 0);
-      rackMesh.position.set(centerW.x, 0, centerW.z);
-      g.add(rackMesh);
+      // Lively active 8-Ball match with scattered solids & stripes so the wing patrons can shoot for real!
+      const spots: [number, number, number][] = [
+        [0, 250, 260],
+        [1, 515, 195],
+        [2, 695, 130],
+        [4, 780, 325],
+        [5, 435, 375],
+        [8, 635, 255],
+        [10, 845, 195],
+        [11, 565, 365],
+        [13, 355, 145],
+        [15, 745, 405],
+      ];
+      spots.forEach(([id, sx, sy], i) => placeBgBall(id, sx, sy, i + 2.4));
     } else if (opts.layout === 'nineMid') {
       // Tense mid-game 9-Ball layout (#3-#9 + cue ball lined up on #3!)
       const spots: [number, number, number][] = [
@@ -1024,6 +1047,14 @@ export class PoolScene3D {
     }
 
     g.position.set(opts.x, 0, opts.z);
+    if (opts.liveSlot !== undefined) {
+      this.pendingLiveTables.push({
+        slot: opts.liveSlot,
+        x: opts.x,
+        z: opts.z,
+        balls: ambientBalls,
+      });
+    }
     return g;
   }
 
@@ -1363,16 +1394,32 @@ export class PoolScene3D {
       barGroup.add(handle);
     }
 
+    // Frothy craft beer pints on coasters + chilled long-neck amber beer bottles on the bar top!
     for (const [gx, gz] of [
       [-2.4, -4.74],
       [-0.2, -4.72],
-      [0.45, -4.78],
       [1.85, -4.72],
-      [2.6, -4.75],
     ]) {
-      const pint = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.028, 0.14, 12), glassMat);
-      pint.position.set(gx, 1.17, gz);
+      const pint = this.bottleLib.createFoamyPint();
+      pint.position.set(gx, 1.104, gz);
       barGroup.add(pint);
+    }
+    for (const [bx, bz, ry] of [
+      [0.45, -4.78, 0.35],
+      [2.6, -4.75, -0.4],
+      [-1.72, -4.76, 0.15],
+    ]) {
+      const barBeer = this.bottleLib.createBottle({
+        style: 'beer',
+        glassHex: 0x78350f,
+        liquidHex: 0xd97706,
+        foilHex: 0xd4a64a,
+        capHex: 0xfacc15,
+        labelIdx: 5,
+      });
+      barBeer.position.set(bx, 1.104, bz);
+      barBeer.rotation.y = ry;
+      barGroup.add(barBeer);
     }
 
     // 7 Sculpted Caramel-Leather Bar Stools with Curved Low Backrests & Floor Contact Shadows!
@@ -1428,10 +1475,25 @@ export class PoolScene3D {
       barGroup.add(mull);
     }
 
-    const bottleColors = [0xd97706, 0x15803d, 0xb91c1c, 0x2563eb, 0xf59e0b, 0x7c3aed, 0x14b8a6, 0xe2e8f0];
-    const tallBodyGeo = new THREE.CylinderGeometry(0.033, 0.036, 0.21, 10);
-    const decantBodyGeo = new THREE.BoxGeometry(0.074, 0.145, 0.068);
-    const bottleNeckGeo = new THREE.CylinderGeometry(0.012, 0.02, 0.085, 8);
+    // Realistic Sculpted LatheGeometry Glass Liquor, Wine, Bourbon, Tequila & Decanter Catalog!
+    const bottleCatalog: BottleSpec[] = [
+      // Kentucky Bourbon (rich amber spirit inside thick crystal glass, wood cork)
+      { style: 'whiskey', glassHex: 0xf5ead6, liquidHex: 0xb45309, foilHex: 0x92400e, capHex: 0x451a03, labelIdx: 0 },
+      // Highland 18yr Single Malt (smoked dark amber glass + gold foil)
+      { style: 'whiskey', glassHex: 0x45220c, liquidHex: 0x9a3412, foilHex: 0xd4a64a, capHex: 0x29150b, labelIdx: 1 },
+      // Bordeaux Reserve Wine (deep emerald glass + crimson foil)
+      { style: 'wine', glassHex: 0x0f3d23, liquidHex: 0x450a0a, foilHex: 0x991b1b, capHex: 0x7f1d1d, labelIdx: 3 },
+      // Reserva Anejo Tequila (honey gold spirit inside rounded clear glass + crimson/gold collar)
+      { style: 'tequila', glassHex: 0xf8f4ea, liquidHex: 0xd97706, foilHex: 0xd4a64a, capHex: 0x5c331c, labelIdx: 2 },
+      // Crystal Whiskey Decanter (heavy faceted crystal + glowing copper-amber bourbon)
+      { style: 'decanter', glassHex: 0xf8fafc, liquidHex: 0xc2410c, foilHex: 0xd4a64a, capHex: 0xf8fafc, labelIdx: 1 },
+      // Velvet London Gin (cool sapphire-tinted glass + clear spirit + silver foil)
+      { style: 'tequila', glassHex: 0x38bdf8, liquidHex: 0xe0f2fe, foilHex: 0xe2e8f0, capHex: 0x0f172a, labelIdx: 4 },
+      // Breakpoint Craft Amber IPA (long-neck brown glass + gold crown cap)
+      { style: 'beer', glassHex: 0x78350f, liquidHex: 0xd97706, foilHex: 0xd4a64a, capHex: 0xfacc15, labelIdx: 5 },
+      // Vintage Ruby Port / Aperitif (dark burgundy glass + gold foil)
+      { style: 'wine', glassHex: 0x4c0519, liquidHex: 0x881337, foilHex: 0xd4a64a, capHex: 0x451a03, labelIdx: 3 },
+    ];
 
     for (let row = 0; row < 3; row += 1) {
       const sy = 1.22 + row * 0.35;
@@ -1446,20 +1508,12 @@ export class PoolScene3D {
 
       for (let b = 0; b < 14; b += 1) {
         const bx = -3.22 + b * 0.495 + ((row * 17) % 5) * 0.022;
-        const col = bottleColors[(b + row * 3) % bottleColors.length];
-        const bMat = new THREE.MeshPhysicalMaterial({
-          color: col,
-          roughness: 0.12,
-          clearcoat: 1,
-          transparent: true,
-          opacity: 0.9,
-        });
-        const isDecanter = (b + row) % 4 === 0;
-        const body = new THREE.Mesh(isDecanter ? decantBodyGeo : tallBodyGeo, bMat);
-        body.position.set(bx, sy + (isDecanter ? 0.09 : 0.12), -6.56);
-        const neck = new THREE.Mesh(bottleNeckGeo, bMat);
-        neck.position.set(bx, sy + (isDecanter ? 0.2 : 0.26), -6.56);
-        barGroup.add(body, neck);
+        const spec = bottleCatalog[(b + row * 3) % bottleCatalog.length];
+        const fill = 0.65 + (((b * 13 + row * 7) % 10) / 10) * 0.35;
+        const bottleMesh = this.bottleLib.createBottle({ ...spec, fillRatio: fill });
+        bottleMesh.position.set(bx, sy + 0.016, -6.56);
+        bottleMesh.rotation.y = (((b * 7 + row * 5) % 9) - 4) * 0.07;
+        barGroup.add(bottleMesh);
       }
     }
 
@@ -1559,9 +1613,10 @@ export class PoolScene3D {
       themeId: TableTheme['id'];
       shadeColor: number;
       layout: 'nineMid' | 'racked8' | 'endgame8' | 'scatter8';
+      liveSlot?: 0 | 1;
     }[] = [
-      { x: -5.45, z: -0.35, themeId: 'tourBlue', shadeColor: 0x0f5132, layout: 'nineMid' },
-      { x: 5.45, z: -0.35, themeId: 'emerald', shadeColor: 0x7c2d12, layout: 'racked8' },
+      { x: -5.45, z: -0.35, themeId: 'tourBlue', shadeColor: 0x0f5132, layout: 'nineMid', liveSlot: 0 },
+      { x: 5.45, z: -0.35, themeId: 'emerald', shadeColor: 0x7c2d12, layout: 'racked8', liveSlot: 1 },
       { x: -4.15, z: 4.45, themeId: 'burgundy', shadeColor: 0x0f5132, layout: 'endgame8' },
       { x: 4.15, z: 4.45, themeId: 'obsidian', shadeColor: 0x854d0e, layout: 'scatter8' },
     ];
@@ -2997,6 +3052,7 @@ export class PoolScene3D {
     this.brawlVisuals.sync(brawl, this.camRig.walkBobPhase, dt, timeSec);
     this.loungeLife.update({
       timeSec,
+      dt,
       playerX: this.camRig.walkPos.x,
       playerZ: this.camRig.walkPos.z,
       trackId: jukeboxTrack,
