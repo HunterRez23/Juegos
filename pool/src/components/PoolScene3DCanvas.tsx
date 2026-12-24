@@ -1978,11 +1978,11 @@ export const PoolScene3DCanvas: React.FC<PoolScene3DCanvasProps> = ({
                   <span>
                     {match.ballInHand
                       ? fpsPointerLocked
-                        ? 'Ball-in-Hand · Look at Cue Ball, Hold Left-Click to Drag (WASD Walk) · F/R-Click Aim'
-                        : 'Ball-in-Hand · Hold & Drag Cue Ball to Move, or Press F to Aim'
+                        ? 'Ball-in-Hand · Hold L-Click on Ball to Drag · F Aim'
+                        : 'Ball-in-Hand · Drag Cue Ball to Move · F Aim'
                       : walkReachInfo.isBridge
-                      ? 'Bridge Reach Ready · Press F or Right-Click to Aim'
-                      : 'Rail Stance Ready · Press F or Right-Click to Aim'}
+                      ? 'Bridge Reach · F or R-Click to Aim'
+                      : 'Rail Stance · F or R-Click to Aim'}
                   </span>
                 </button>
               ) : (
