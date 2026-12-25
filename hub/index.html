@@ -45,15 +45,15 @@
         </div>
 
         <div class="hub-header-meta">
-          <span class="meta-pill"><span class="meta-dot"></span>3 Games Ready</span>
-          <span class="meta-kbd-hint">Press <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> or click a game</span>
+          <span class="meta-pill"><span class="meta-dot"></span>4 Games Ready</span>
+          <span class="meta-kbd-hint">Press <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> or click a game</span>
         </div>
       </header>
 
       <main class="hub-main">
         <div class="hero-copy">
           <h2>Choose Your Game</h2>
-          <p>Jump straight into 3D &amp; 2D championship billiards, top-down arcade drift racing, or a sleek modern word search — switch anytime in one click.</p>
+          <p>Jump into 3D &amp; 2D championship billiards, top-down drift racing, modern word search, or a dynamic torchlit 2D labyrinth — switch anytime in one click.</p>
         </div>
 
         <section class="game-grid" aria-label="Available Games">
@@ -289,6 +289,87 @@
               </button>
             </div>
           </article>
+
+          <!-- CARD 4: LUMINA MAZE (2D LABYRINTH) -->
+          <article class="game-card card-maze" data-game="maze" tabindex="0">
+            <div class="card-cover">
+              <span class="card-key-badge">4</span>
+              <span class="last-played-badge" hidden>Last Played</span>
+              <!-- Bespoke Torchlit 2D Labyrinth Artwork -->
+              <svg class="cover-art" viewBox="0 0 420 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <defs>
+                  <linearGradient id="mazeBg" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#0b101d" />
+                    <stop offset="100%" stop-color="#17110b" />
+                  </linearGradient>
+                  <radialGradient id="torchAura" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.45" />
+                    <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.14" />
+                    <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+                  </radialGradient>
+                  <radialGradient id="exitAura" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.6" />
+                    <stop offset="100%" stop-color="#22d3ee" stop-opacity="0" />
+                  </radialGradient>
+                </defs>
+                <rect width="420" height="220" fill="url(#mazeBg)" />
+                <!-- Torch & Portal Glows -->
+                <circle cx="136" cy="116" r="105" fill="url(#torchAura)" />
+                <circle cx="318" cy="154" r="68" fill="url(#exitAura)" />
+                <!-- Stylized Labyrinth Walls -->
+                <g fill="none" stroke="#3b4968" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="64" y="28" width="292" height="164" rx="8" />
+                  <path d="M 122 28 V 116 H 180 V 72 H 238" />
+                  <path d="M 180 192 V 148 H 272 V 92 H 356" />
+                  <path d="M 64 148 H 122" />
+                  <path d="M 294 28 V 68" />
+                </g>
+                <g fill="none" stroke="#f59e0b" stroke-opacity="0.42" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="64" y="28" width="292" height="164" rx="8" />
+                  <path d="M 122 28 V 116 H 180 V 72 H 238" />
+                  <path d="M 180 192 V 148 H 272 V 92 H 356" />
+                </g>
+                <!-- Glowing Sonar Hint Trail -->
+                <path d="M 136 116 V 164 H 152 V 126 H 224 V 116 H 246 V 168 H 318" fill="none" stroke="#38bdf8" stroke-width="3" stroke-dasharray="6 7" opacity="0.82" />
+                <!-- Explorer Orb -->
+                <circle cx="136" cy="116" r="12" fill="#f59e0b" fill-opacity="0.28" stroke="#f59e0b" stroke-width="2.4" />
+                <circle cx="136" cy="116" r="6.5" fill="#fef08a" />
+                <!-- Golden Key -->
+                <circle cx="208" cy="52" r="7" fill="none" stroke="#facc15" stroke-width="2.5" />
+                <path d="M 215 52 H 230 M 224 52 V 58 M 229 52 V 57" stroke="#facc15" stroke-width="2.4" stroke-linecap="round" />
+                <!-- Sentinel Scanner Cone & Drone -->
+                <polygon points="256,120 202,96 202,144" fill="#f43f5e" fill-opacity="0.22" />
+                <polygon points="246,120 264,110 260,120 264,130" fill="#fb7185" />
+                <!-- Swirling Cyan Exit Portal -->
+                <circle cx="318" cy="154" r="16" fill="none" stroke="#22d3ee" stroke-width="3" stroke-dasharray="28 10" />
+                <circle cx="318" cy="154" r="7" fill="#ecfeff" />
+              </svg>
+              <div class="cover-gradient"></div>
+              <div class="cover-tag-row">
+                <span class="cover-pill">Dynamic Torchlight</span>
+                <span class="cover-pill">4 Sizes &amp; Sentinels</span>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="card-title-row">
+                <h3>LUMINA MAZE</h3>
+                <span class="genre-label">2D Labyrinth</span>
+              </div>
+              <p class="card-desc">
+                Navigate procedural neon-lit labyrinths with dynamic torchlight fog, Phase Dash, Sonar hints, warp portals, and laser-scanning Sentinel drones.
+              </p>
+              <ul class="card-features">
+                <li>Torchlight, Classic &amp; Time Rush Modes</li>
+                <li>Keys, Gems, Warp Pads &amp; Sentinels</li>
+                <li>WASD, Arrows &amp; Touch Drag Joystick</li>
+              </ul>
+              <button type="button" class="play-btn" data-launch="maze">
+                <span>Play Lumina Maze</span>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+              </button>
+            </div>
+          </article>
         </section>
       </main>
     </div>
@@ -315,6 +396,9 @@
           </button>
           <button type="button" class="bar-tab" data-switch="word-search">
             <span class="tab-dot dot-words"></span>LexiGrid
+          </button>
+          <button type="button" class="bar-tab" data-switch="maze">
+            <span class="tab-dot dot-maze"></span>Lumina Maze
           </button>
         </div>
 

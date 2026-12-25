@@ -31,6 +31,11 @@ body[data-accent='word-search'] {
   --accent-2: #34d399;
 }
 
+body[data-accent='maze'] {
+  --accent-1: #f59e0b;
+  --accent-2: #06b6d4;
+}
+
 *,
 *::before,
 *::after {
@@ -204,7 +209,7 @@ kbd {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  max-width: 1320px;
+  max-width: 1460px;
   width: 100%;
   margin: 0 auto;
   padding: 22px 0 8px;
@@ -235,11 +240,11 @@ kbd {
   color: var(--text-sec);
 }
 
-/* 3-Column Game Card Grid */
+/* 4-Column Game Card Grid (collapses cleanly to 2x2 and 1-col) */
 .game-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 22px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
 }
 
 .game-card {
@@ -278,6 +283,12 @@ kbd {
 .card-words:focus-visible {
   border-color: rgba(139, 92, 246, 0.68);
   box-shadow: 0 26px 60px -16px rgba(139, 92, 246, 0.3);
+}
+
+.card-maze:hover,
+.card-maze:focus-visible {
+  border-color: rgba(245, 158, 11, 0.68);
+  box-shadow: 0 26px 60px -16px rgba(245, 158, 11, 0.3);
 }
 
 .card-cover {
@@ -442,6 +453,9 @@ kbd {
 .card-words .card-features li::before {
   background: #8b5cf6;
 }
+.card-maze .card-features li::before {
+  background: #f59e0b;
+}
 
 .play-btn {
   margin-top: auto;
@@ -478,6 +492,11 @@ kbd {
 .card-words .play-btn {
   background: linear-gradient(135deg, #8b5cf6, #6366f1);
   box-shadow: 0 10px 24px -6px rgba(139, 92, 246, 0.45);
+}
+
+.card-maze .play-btn {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  box-shadow: 0 10px 24px -6px rgba(245, 158, 11, 0.45);
 }
 
 /* FULLSCREEN EMBEDDED PLAYER VIEW */
@@ -590,6 +609,9 @@ kbd {
 .dot-words {
   background: #8b5cf6;
 }
+.dot-maze {
+  background: #f59e0b;
+}
 
 .bar-icon-btn {
   width: 26px;
@@ -646,7 +668,7 @@ kbd {
   background: #06090f;
 }
 
-@media (max-width: 1020px) {
+@media (max-width: 1220px) {
   .game-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -34,18 +34,20 @@ jobs:
           npm --prefix pool ci
           npm --prefix vs-racing ci
           npm --prefix word-search ci
+          npm --prefix maze ci
 
-      - name: Build all three games
+      - name: Build all four games
         run: npm run build:all
 
       - name: Assemble unified Arcade Hub static bundle
         run: |
           rm -rf site
-          mkdir -p site/games/pool site/games/vs-racing site/games/word-search
+          mkdir -p site/games/pool site/games/vs-racing site/games/word-search site/games/maze
           cp -r hub/. site/
           cp -r pool/dist/. site/games/pool/
           cp -r vs-racing/dist/. site/games/vs-racing/
           cp -r word-search/dist/. site/games/word-search/
+          cp -r maze/dist/. site/games/maze/
           touch site/.nojekyll
 
       - name: Upload Pages artifact

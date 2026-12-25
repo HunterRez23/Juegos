@@ -14,6 +14,11 @@ const GAMES = {
     title: 'LexiGrid — Word Search',
     url: './games/word-search/',
   },
+  maze: {
+    id: 'maze',
+    title: 'LUMINA MAZE — 2D Labyrinth',
+    url: './games/maze/',
+  },
 };
 
 const STORAGE_LAST_KEY = 'juegos_hub_last_game';
@@ -152,7 +157,7 @@ showBarPill.addEventListener('click', () => {
   showBarPill.hidden = true;
 });
 
-// Keyboard shortcuts: 1/2/3 on home screen launch games; Alt+M returns to hub!
+// Keyboard shortcuts: 1/2/3/4 on home screen launch games; Alt+M returns to hub!
 window.addEventListener('keydown', (e) => {
   if (e.altKey && (e.key === 'm' || e.key === 'M')) {
     e.preventDefault();
@@ -164,6 +169,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '1') launchGame('pool');
   else if (e.key === '2') launchGame('vs-racing');
   else if (e.key === '3') launchGame('word-search');
+  else if (e.key === '4') launchGame('maze');
 });
 
 // Sync with browser Back/Forward & deep-link hashes (#pool, #vs-racing, #word-search)
