@@ -3,6 +3,7 @@ import { AiShotPlan, computeAiShot } from '../game/ai';
 import { computeAimPrediction } from '../game/aiming';
 import { billiardAudio } from '../game/audio';
 import { rollBarBrawlTrigger } from '../game/brawl';
+import { isLocalPlayerTurn, OnlineTableBridge } from '../game/online';
 import { CueSkinDef } from '../game/progression';
 import {
   areBallsMoving,
@@ -53,6 +54,7 @@ interface PoolTableCanvasProps {
   shotLegalTargetsRef: React.MutableRefObject<number[]>;
   shotWasOnEightRef: React.MutableRefObject<boolean>;
   aiPlanRef: React.MutableRefObject<AiShotPlan | null>;
+  online: OnlineTableBridge;
   onSyncBallsUi: (balls: BallState[]) => void;
   onMatchUpdate: (updater: (prev: PoolMatchState) => PoolMatchState) => void;
   onResetSpin: () => void;
@@ -94,6 +96,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   shotLegalTargetsRef,
   shotWasOnEightRef,
   aiPlanRef,
+  online,
   onSyncBallsUi,
   onMatchUpdate,
   onResetSpin,
@@ -109,6 +112,9 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   const aimGuideLevelRef = useRef(aimGuideLevel);
   const cueSkinRef = useRef(cueSkin);
   cueSkinRef.current = cueSkin;
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+  const activeLocalShotSeqRef = useRef<number>(0);
 
   // Smoothly interpolated visual angle synchronized with shared aimAngleRef
   const visualAngleRef = useRef(aimAngleRef.current);
@@ -157,9 +163,9 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
     matchRef.current = match;
     const humanCanShoot =
       match.phase === 'aiming' &&
-      (match.mode !== 'ai' || match.currentPlayer === 1);
+      isLocalPlayerTurn(match, onlineRef.current.role);
     setPowerBarInteractive(humanCanShoot);
-  }, [match]);
+  }, [match, online.role]);
 
   useEffect(() => {
     spinRef.current = spin;
@@ -251,13 +257,39 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
    * striking the cue ball on exact tip contact and following through smoothly!
    */
   const beginCueStroke = useCallback(
-    (angle: number, power: number, shotSpin: CueSpin, calledPocketOverride?: number | null) => {
+    (
+      angle: number,
+      power: number,
+      shotSpin: CueSpin,
+      calledPocketOverride?: number | null,
+      fromRemote = false,
+    ) => {
       if (pendingStrokeRef.current) return;
       const clamped = Math.max(0.06, Math.min(1, power));
       aimAngleRef.current = angle;
       visualAngleRef.current = angle;
       isAimDraggingRef.current = false;
       isPullingRef.current = false;
+
+      const m = matchRef.current;
+      const onl = onlineRef.current;
+      if (m.mode === 'online') {
+        if (!fromRemote && isLocalPlayerTurn(m, onl.role)) {
+          const cue = ballsRef.current.find((b) => b.id === 0);
+          onl.isRemoteShotRef.current = false;
+          activeLocalShotSeqRef.current = onl.onSendShot({
+            angle,
+            power: clamped,
+            spin: { ...shotSpin },
+            calledPocketId:
+              calledPocketOverride !== undefined ? calledPocketOverride : m.calledPocketId,
+            cueX: cue ? cue.x : HEAD_STRING_X - 20,
+            cueY: cue ? cue.y : PLAY_H / 2,
+          });
+        } else if (fromRemote) {
+          onl.isRemoteShotRef.current = true;
+        }
+      }
 
       pendingStrokeRef.current = {
         angle,
@@ -270,7 +302,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
         fadeProgress: 0,
       };
     },
-    [],
+    [aimAngleRef, ballsRef],
   );
 
   // Keyboard sniper aiming (Q/E, Arrows, Shift fine-aim, Space charge & shoot, Esc cancel)
@@ -283,7 +315,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
         m.phase === 'aiming' &&
         !isDraggingBreakCueRef.current &&
         !pendingStrokeRef.current &&
-        (m.mode !== 'ai' || m.currentPlayer === 1);
+        isLocalPlayerTurn(m, onlineRef.current.role);
       if (!isHumanTurn) return;
 
       if (e.key === 'Escape' && (isPullingRef.current || spaceChargingRef.current)) {
@@ -410,6 +442,35 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
       lastTime = now;
       const m = matchRef.current;
       const balls = ballsRef.current;
+      const onl = onlineRef.current;
+      const localTurnNow = isLocalPlayerTurn(m, onl.role);
+
+      // Online 1v1 Live Sync: stream active shooter's aim & consume incoming remote shots/aim/turnSync!
+      if (m.mode === 'online') {
+        if (localTurnNow && m.phase === 'aiming' && !pendingStrokeRef.current) {
+          onl.onSendAim(aimAngleRef.current, pullPowerRef.current, spinRef.current);
+        } else if (!localTurnNow) {
+          const rAim = onl.remoteAimRef.current;
+          if (rAim && m.phase === 'aiming' && !pendingStrokeRef.current) {
+            aimAngleRef.current = rAim.angle;
+            pullPowerRef.current = rAim.pullPower;
+            setPowerUi(rAim.pullPower);
+          }
+          const rShot = onl.remoteShotQueueRef.current;
+          if (rShot && m.phase === 'aiming' && !pendingStrokeRef.current) {
+            onl.remoteShotQueueRef.current = null;
+            onl.remoteAimRef.current = null;
+            const cue = balls.find((b) => b.id === 0);
+            if (cue) {
+              cue.x = rShot.cueX;
+              cue.y = rShot.cueY;
+              cue.pocketed = false;
+              cue.dropping = false;
+            }
+            beginCueStroke(rShot.angle, rShot.power, rShot.spin, rShot.calledPocketId, true);
+          }
+        }
+      }
 
       // Silky-smooth exponential visual interpolation for cue rotation (zero mouse jitter!)
       const angleDelta = normalizeAngle(aimAngleRef.current - visualAngleRef.current);
@@ -564,177 +625,198 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
         }
 
         if (!areBallsMoving(balls)) {
-          const tel = telemetryRef.current;
-          const cue = balls.find((b) => b.id === 0)!;
-
-          if (m.mode === 'practice') {
-            if (tel.cueBallScratched || cue.pocketed) {
-              const spot = findNearestValidSpot(balls, HEAD_STRING_X - 20, PLAY_H / 2, false);
-              cue.pocketed = false;
-              cue.dropping = false;
-              cue.x = spot.x;
-              cue.y = spot.y;
-              bihPreviewRef.current = { x: spot.x, y: spot.y };
+          // Online 1v1 remote watcher: wait cleanly for active shooter's authoritative turnSync snapshot!
+          if (m.mode === 'online' && onl.isRemoteShotRef.current) {
+            const sync = onl.pendingTurnSyncRef.current;
+            if (sync) {
+              onl.pendingTurnSyncRef.current = null;
+              onl.isRemoteShotRef.current = false;
+              onl.onConsumeTurnSync(sync);
             }
-            onSyncBallsUi([...balls]);
-            onResetSpin();
-            const nextStreak =
-              tel.pocketedIds.length > 0 && !tel.cueBallScratched ? m.hotStreak + 1 : 0;
-            if (tel.pocketedIds.length > 0 && !tel.cueBallScratched) {
-              onEarnCash(
-                tel.pocketedIds.length * 15,
-                `Pocketed #${tel.pocketedIds.join(', #')}`,
-                { pots: tel.pocketedIds.length },
-              );
-            }
-            const brawlSpark = rollBarBrawlTrigger({
-              barVibe: m.barVibe,
-              isGameOver: false,
-              playerWonMatch: false,
-              isBreakShot: m.isBreakShot,
-              foul: tel.cueBallScratched,
-              pocketedCount: tel.pocketedIds.length,
-              hotStreak: nextStreak,
-              shotCount: m.shotCount,
-              lastBrawlShotCount: m.lastBrawlShotCount,
-            });
-            onMatchUpdate((prev) => ({
-              ...prev,
-              isBreakShot: false,
-              ballInHand: tel.cueBallScratched,
-              behindHeadString: false,
-              hotStreak: nextStreak,
-              phase: brawlSpark ? 'brawling' : 'aiming',
-              brawlTrigger: brawlSpark,
-              brawlPrePhase: brawlSpark ? 'aiming' : null,
-              lastBrawlShotCount: brawlSpark ? prev.shotCount : prev.lastBrawlShotCount,
-              statusBanner: brawlSpark
-                ? 'BAR BRAWL! Cutting to 3D first-person!'
-                : tel.cueBallScratched
-                ? 'Scratch — drag cue ball anywhere & let go, or aim & shoot'
-                : tel.pocketedIds.length > 0
-                ? `Pocketed #${tel.pocketedIds.join(', #')} · Keep shooting`
-                : 'Practice Mode · Drag on table to aim, then pull Power or Right-Click to shoot',
-              statusTone: brawlSpark
-                ? 'foul'
-                : tel.cueBallScratched
-                ? 'foul'
-                : tel.pocketedIds.length > 0
-                ? 'good'
-                : 'neutral',
-            }));
           } else {
-            const outcome = evaluateTurnOutcome({
-              balls,
-              variant: m.variant,
-              currentPlayer: m.currentPlayer,
-              groups: m.groups,
-              isBreakShot: m.isBreakShot,
-              calledPocketId: m.calledPocketId,
-              legalTargetsAtShotStart: shotLegalTargetsRef.current,
-              wasOnEightBallAtStart: shotWasOnEightRef.current,
-              telemetry: tel,
-              playerNames: m.playerNames,
-            });
+            const tel = telemetryRef.current;
+            const cue = balls.find((b) => b.id === 0)!;
 
-            for (const respotId of outcome.respottedBalls) {
-              const rb = balls.find((b) => b.id === respotId);
-              if (rb) {
-                const spot = findNearestValidSpot(balls, FOOT_SPOT_X, FOOT_SPOT_Y, false);
-                rb.pocketed = false;
-                rb.dropping = false;
-                rb.dropProgress = 0;
-                rb.x = spot.x;
-                rb.y = spot.y;
-                rb.vx = 0;
-                rb.vy = 0;
+            if (m.mode === 'practice') {
+              if (tel.cueBallScratched || cue.pocketed) {
+                const spot = findNearestValidSpot(balls, HEAD_STRING_X - 20, PLAY_H / 2, false);
+                cue.pocketed = false;
+                cue.dropping = false;
+                cue.x = spot.x;
+                cue.y = spot.y;
+                bihPreviewRef.current = { x: spot.x, y: spot.y };
+              }
+              onSyncBallsUi([...balls]);
+              onResetSpin();
+              const nextStreak =
+                tel.pocketedIds.length > 0 && !tel.cueBallScratched ? m.hotStreak + 1 : 0;
+              if (tel.pocketedIds.length > 0 && !tel.cueBallScratched) {
+                onEarnCash(
+                  tel.pocketedIds.length * 15,
+                  `Pocketed #${tel.pocketedIds.join(', #')}`,
+                  { pots: tel.pocketedIds.length },
+                );
+              }
+              const brawlSpark = rollBarBrawlTrigger({
+                barVibe: m.barVibe,
+                isGameOver: false,
+                playerWonMatch: false,
+                isBreakShot: m.isBreakShot,
+                foul: tel.cueBallScratched,
+                pocketedCount: tel.pocketedIds.length,
+                hotStreak: nextStreak,
+                shotCount: m.shotCount,
+                lastBrawlShotCount: m.lastBrawlShotCount,
+              });
+              onMatchUpdate((prev) => ({
+                ...prev,
+                isBreakShot: false,
+                ballInHand: tel.cueBallScratched,
+                behindHeadString: false,
+                hotStreak: nextStreak,
+                phase: brawlSpark ? 'brawling' : 'aiming',
+                brawlTrigger: brawlSpark,
+                brawlPrePhase: brawlSpark ? 'aiming' : null,
+                lastBrawlShotCount: brawlSpark ? prev.shotCount : prev.lastBrawlShotCount,
+                statusBanner: brawlSpark
+                  ? 'BAR BRAWL! Cutting to 3D first-person!'
+                  : tel.cueBallScratched
+                  ? 'Scratch — drag cue ball anywhere & let go, or aim & shoot'
+                  : tel.pocketedIds.length > 0
+                  ? `Pocketed #${tel.pocketedIds.join(', #')} · Keep shooting`
+                  : 'Practice Mode · Drag on table to aim, then pull Power or Right-Click to shoot',
+                statusTone: brawlSpark
+                  ? 'foul'
+                  : tel.cueBallScratched
+                  ? 'foul'
+                  : tel.pocketedIds.length > 0
+                  ? 'good'
+                  : 'neutral',
+              }));
+            } else {
+              const outcome = evaluateTurnOutcome({
+                balls,
+                variant: m.variant,
+                currentPlayer: m.currentPlayer,
+                groups: m.groups,
+                isBreakShot: m.isBreakShot,
+                calledPocketId: m.calledPocketId,
+                legalTargetsAtShotStart: shotLegalTargetsRef.current,
+                wasOnEightBallAtStart: shotWasOnEightRef.current,
+                telemetry: tel,
+                playerNames: m.playerNames,
+              });
+
+              for (const respotId of outcome.respottedBalls) {
+                const rb = balls.find((b) => b.id === respotId);
+                if (rb) {
+                  const spot = findNearestValidSpot(balls, FOOT_SPOT_X, FOOT_SPOT_Y, false);
+                  rb.pocketed = false;
+                  rb.dropping = false;
+                  rb.dropProgress = 0;
+                  rb.x = spot.x;
+                  rb.y = spot.y;
+                  rb.vx = 0;
+                  rb.vy = 0;
+                }
+              }
+
+              if (tel.cueBallScratched || cue.pocketed) {
+                const spot = findNearestValidSpot(
+                  balls,
+                  HEAD_STRING_X - 24,
+                  PLAY_H / 2,
+                  outcome.behindHeadString,
+                );
+                cue.pocketed = false;
+                cue.dropping = false;
+                cue.dropProgress = 0;
+                cue.x = spot.x;
+                cue.y = spot.y;
+                cue.vx = 0;
+                cue.vy = 0;
+                bihPreviewRef.current = { x: spot.x, y: spot.y };
+              } else if (outcome.ballInHand) {
+                bihPreviewRef.current = { x: cue.x, y: cue.y };
+              }
+
+              onSyncBallsUi([...balls]);
+              onResetSpin();
+
+              const nextStreak =
+                !outcome.foul && tel.pocketedIds.length > 0 && outcome.keepTurn
+                  ? m.hotStreak + 1
+                  : 0;
+              const localPlayerSeat = m.mode === 'online' ? onl.role ?? 1 : 1;
+              const wasLocalShooter =
+                m.mode === 'online'
+                  ? m.currentPlayer === localPlayerSeat
+                  : m.mode !== 'ai' || m.currentPlayer === 1;
+              if (outcome.winner === localPlayerSeat) {
+                const winReward = m.isBreakShot ? 160 : 120;
+                onEarnCash(
+                  winReward,
+                  m.isBreakShot ? 'Golden Break Victory!' : 'Rack Victory!',
+                  { pots: tel.pocketedIds.length, rackWins: 1 },
+                );
+              } else if (wasLocalShooter && !outcome.foul && tel.pocketedIds.length > 0) {
+                onEarnCash(
+                  tel.pocketedIds.length * 15,
+                  `Pocketed #${tel.pocketedIds.join(', #')}`,
+                  { pots: tel.pocketedIds.length },
+                );
+              }
+              const brawlSpark =
+                m.mode === 'online'
+                  ? null
+                  : rollBarBrawlTrigger({
+                      barVibe: m.barVibe,
+                      isGameOver: outcome.winner !== null,
+                      playerWonMatch: outcome.winner === 1,
+                      isBreakShot: m.isBreakShot,
+                      foul: outcome.foul,
+                      pocketedCount: tel.pocketedIds.length,
+                      hotStreak: nextStreak,
+                      shotCount: m.shotCount,
+                      lastBrawlShotCount: m.lastBrawlShotCount,
+                    });
+
+              const nextMatch: PoolMatchState = {
+                ...m,
+                currentPlayer: outcome.nextPlayer,
+                groups: outcome.assignedGroups,
+                isBreakShot: false,
+                ballInHand: outcome.winner ? false : outcome.ballInHand,
+                behindHeadString: outcome.behindHeadString,
+                calledPocketId: null,
+                hotStreak: nextStreak,
+                phase: brawlSpark ? 'brawling' : outcome.winner ? 'gameOver' : 'aiming',
+                brawlTrigger: brawlSpark,
+                brawlPrePhase: brawlSpark ? (outcome.winner ? 'gameOver' : 'aiming') : null,
+                lastBrawlShotCount: brawlSpark ? m.shotCount : m.lastBrawlShotCount,
+                brawlLastResult: outcome.winner && !brawlSpark ? null : m.brawlLastResult,
+                winner: outcome.winner,
+                winReason: outcome.winReason,
+                statusBanner: brawlSpark
+                  ? 'BAR BRAWL! Cutting to 3D first-person!'
+                  : outcome.headline,
+                statusTone: brawlSpark
+                  ? 'foul'
+                  : outcome.winner
+                  ? 'win'
+                  : outcome.foul
+                  ? 'foul'
+                  : outcome.keepTurn
+                  ? 'good'
+                  : 'neutral',
+                p1Wins: m.p1Wins + (outcome.winner === 1 ? 1 : 0),
+                p2Wins: m.p2Wins + (outcome.winner === 2 ? 1 : 0),
+              };
+              onMatchUpdate(() => nextMatch);
+              if (m.mode === 'online') {
+                onl.onSendTurnSync(activeLocalShotSeqRef.current, balls, nextMatch);
               }
             }
-
-            if (tel.cueBallScratched || cue.pocketed) {
-              const spot = findNearestValidSpot(
-                balls,
-                HEAD_STRING_X - 24,
-                PLAY_H / 2,
-                outcome.behindHeadString,
-              );
-              cue.pocketed = false;
-              cue.dropping = false;
-              cue.dropProgress = 0;
-              cue.x = spot.x;
-              cue.y = spot.y;
-              cue.vx = 0;
-              cue.vy = 0;
-              bihPreviewRef.current = { x: spot.x, y: spot.y };
-            } else if (outcome.ballInHand) {
-              bihPreviewRef.current = { x: cue.x, y: cue.y };
-            }
-
-            onSyncBallsUi([...balls]);
-            onResetSpin();
-
-            const nextStreak =
-              !outcome.foul && tel.pocketedIds.length > 0 && outcome.keepTurn
-                ? m.hotStreak + 1
-                : 0;
-            const wasHumanShooter = m.mode !== 'ai' || m.currentPlayer === 1;
-            if (outcome.winner === 1) {
-              const winReward = m.isBreakShot ? 160 : 120;
-              onEarnCash(
-                winReward,
-                m.isBreakShot ? 'Golden Break Victory!' : 'Rack Victory!',
-                { pots: tel.pocketedIds.length, rackWins: 1 },
-              );
-            } else if (wasHumanShooter && !outcome.foul && tel.pocketedIds.length > 0) {
-              onEarnCash(
-                tel.pocketedIds.length * 15,
-                `Pocketed #${tel.pocketedIds.join(', #')}`,
-                { pots: tel.pocketedIds.length },
-              );
-            }
-            const brawlSpark = rollBarBrawlTrigger({
-              barVibe: m.barVibe,
-              isGameOver: outcome.winner !== null,
-              playerWonMatch: outcome.winner === 1,
-              isBreakShot: m.isBreakShot,
-              foul: outcome.foul,
-              pocketedCount: tel.pocketedIds.length,
-              hotStreak: nextStreak,
-              shotCount: m.shotCount,
-              lastBrawlShotCount: m.lastBrawlShotCount,
-            });
-
-            onMatchUpdate((prev) => ({
-              ...prev,
-              currentPlayer: outcome.nextPlayer,
-              groups: outcome.assignedGroups,
-              isBreakShot: false,
-              ballInHand: outcome.winner ? false : outcome.ballInHand,
-              behindHeadString: outcome.behindHeadString,
-              calledPocketId: null,
-              hotStreak: nextStreak,
-              phase: brawlSpark ? 'brawling' : outcome.winner ? 'gameOver' : 'aiming',
-              brawlTrigger: brawlSpark,
-              brawlPrePhase: brawlSpark ? (outcome.winner ? 'gameOver' : 'aiming') : null,
-              lastBrawlShotCount: brawlSpark ? prev.shotCount : prev.lastBrawlShotCount,
-              brawlLastResult: outcome.winner && !brawlSpark ? null : prev.brawlLastResult,
-              winner: outcome.winner,
-              winReason: outcome.winReason,
-              statusBanner: brawlSpark
-                ? 'BAR BRAWL! Cutting to 3D first-person!'
-                : outcome.headline,
-              statusTone: brawlSpark
-                ? 'foul'
-                : outcome.winner
-                ? 'win'
-                : outcome.foul
-                ? 'foul'
-                : outcome.keepTurn
-                ? 'good'
-                : 'neutral',
-              p1Wins: prev.p1Wins + (outcome.winner === 1 ? 1 : 0),
-              p2Wins: prev.p2Wins + (outcome.winner === 2 ? 1 : 0),
-            }));
           }
         }
       } else {
@@ -745,7 +827,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
       const canMoveCueNow =
         (m.isBreakShot || m.ballInHand) &&
         m.phase === 'aiming' &&
-        (m.mode !== 'ai' || m.currentPlayer === 1);
+        localTurnNow;
       const bihActive = draggingCue && canMoveCueNow;
       const bihBehindLine = m.isBreakShot ? true : m.behindHeadString;
       const bihValid = bihActive
@@ -805,7 +887,9 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
           opacity: cueOpacity,
           aimGuide,
           aimGuideLevel:
-            m.phase === 'aiThinking' ? 'short' : aimGuideLevelRef.current,
+            m.phase === 'aiThinking' || (m.mode === 'online' && !localTurnNow)
+              ? 'short'
+              : aimGuideLevelRef.current,
         },
         ballInHand: {
           active: bihActive,
@@ -847,7 +931,7 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
   const isHumanTurn =
     match.phase === 'aiming' &&
     !pendingStrokeRef.current &&
-    (match.mode !== 'ai' || match.currentPlayer === 1);
+    isLocalPlayerTurn(match, online.role);
 
   const canMoveCueBall = isHumanTurn && (match.isBreakShot || match.ballInHand);
 
@@ -867,6 +951,9 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
       if (cue && isValidCueBallPlacement(ballsRef.current, clampedX, clampedY, behindLine)) {
         cue.x = clampedX;
         cue.y = clampedY;
+        if (match.mode === 'online') {
+          online.onSendCuePos(cue.x, cue.y);
+        }
       }
       return;
     }
@@ -961,6 +1048,9 @@ export const PoolTableCanvas: React.FC<PoolTableCanvasProps> = ({
     if (onEight) {
       for (const p of POCKETS) {
         if (Math.hypot(pt.x - p.x, pt.y - p.y) < p.visualRadius + 16) {
+          if (match.mode === 'online') {
+            online.onSendCallPocket(p.id);
+          }
           onMatchUpdate((prev) => ({
             ...prev,
             calledPocketId: p.id,

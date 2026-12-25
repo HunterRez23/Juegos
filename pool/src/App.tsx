@@ -4,8 +4,10 @@ import {
   Coins,
   Crosshair,
   Footprints,
+  Globe,
   LayoutGrid,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Music,
   RefreshCw,
@@ -16,15 +18,33 @@ import {
   User,
   Volume2,
   VolumeX,
+  Wifi,
 } from 'lucide-react';
 import { BallRackTray } from './components/BallRackTray';
 import { CueShopModal } from './components/CueShopModal';
+import { OnlineModal } from './components/OnlineModal';
 import { PoolScene3DCanvas } from './components/PoolScene3DCanvas';
 import { PoolTableCanvas } from './components/PoolTableCanvas';
 import { SetupModal } from './components/SetupModal';
 import { SpinControl } from './components/SpinControl';
 import { AiShotPlan } from './game/ai';
 import { billiardAudio } from './game/audio';
+import {
+  applySerializedBalls,
+  extractSyncedMatchFields,
+  isLocalPlayerTurn,
+  loadSavedPlayerName,
+  OnlineConnStatus,
+  OnlinePacket,
+  OnlineTableBridge,
+  PendingTurnSync,
+  PoolOnlineClient,
+  readInitialRoomCodeFromUrl,
+  RemoteAimSnapshot,
+  RemoteShotCommand,
+  savePlayerName,
+  serializeBalls,
+} from './game/online';
 import { createEmptyShotTelemetry, createRack } from './game/physics';
 import {
   buyOrEquipCue,
@@ -48,6 +68,7 @@ import {
   BrawlResultSummary,
   BrawlTriggerKind,
   CueSpin,
+  OnlineRole,
   PlayMode,
   PoolMatchState,
   PoolVariant,
@@ -55,7 +76,13 @@ import {
   TableThemeId,
 } from './game/types';
 
-function makePlayerNames(mode: PlayMode, aiDifficulty: AiDifficulty): [string, string] {
+function makePlayerNames(
+  mode: PlayMode,
+  aiDifficulty: AiDifficulty,
+  customNames?: [string, string],
+): [string, string] {
+  if (customNames) return customNames;
+  if (mode === 'online') return ['Host', 'Guest'];
   if (mode === 'pvp') return ['Player 1', 'Player 2'];
   if (mode === 'practice') return ['Practice Table', 'Solo'];
   const aiLabel =
@@ -72,17 +99,18 @@ function createInitialMatch(opts: {
   mode: PlayMode;
   aiDifficulty: AiDifficulty;
   barVibe?: BarVibe;
+  customNames?: [string, string];
   p1Wins?: number;
   p2Wins?: number;
   brawlWins?: number;
   brawlLosses?: number;
 }): PoolMatchState {
-  const names = makePlayerNames(opts.mode, opts.aiDifficulty);
+  const names = makePlayerNames(opts.mode, opts.aiDifficulty, opts.customNames);
   return {
     variant: opts.variant,
     mode: opts.mode,
     aiDifficulty: opts.aiDifficulty,
-    barVibe: opts.barVibe ?? 'classic',
+    barVibe: opts.mode === 'online' ? 'chill' : opts.barVibe ?? 'classic',
     currentPlayer: 1,
     playerNames: names,
     groups: [null, null],
@@ -119,6 +147,28 @@ export const App: React.FC = () => {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showSetup, setShowSetup] = useState<boolean>(false);
   const [showCueShop, setShowCueShop] = useState<boolean>(false);
+  const [showOnlineModal, setShowOnlineModal] = useState<boolean>(false);
+  const [initialInviteCode] = useState<string | undefined>(() => readInitialRoomCodeFromUrl() ?? undefined);
+  const [onlinePlayerName, setOnlinePlayerName] = useState<string>(() => loadSavedPlayerName());
+  const [onlineStatus, setOnlineStatus] = useState<OnlineConnStatus>('idle');
+  const [onlineMessage, setOnlineMessage] = useState<string>('');
+  const [onlineRoomCode, setOnlineRoomCode] = useState<string>('');
+  const [onlineRole, setOnlineRole] = useState<OnlineRole | null>(null);
+  const [emoteToast, setEmoteToast] = useState<{ from: string; text: string; key: number } | null>(null);
+  const emoteToastTimerRef = useRef<number | null>(null);
+  const onlineClientRef = useRef<PoolOnlineClient | null>(null);
+  const onlineRoleRef = useRef<OnlineRole | null>(null);
+  onlineRoleRef.current = onlineRole;
+  const onlineNameRef = useRef<string>(onlinePlayerName);
+  onlineNameRef.current = onlinePlayerName;
+  const hostVariantRef = useRef<PoolVariant>('8ball');
+  const shotSeqCounterRef = useRef<number>(0);
+
+  // Shared Online P2P refs (persist cleanly across 3D <-> 2D switches!)
+  const remoteAimRef = useRef<RemoteAimSnapshot | null>(null);
+  const remoteShotQueueRef = useRef<RemoteShotCommand | null>(null);
+  const pendingTurnSyncRef = useRef<PendingTurnSync | null>(null);
+  const isRemoteShotRef = useRef<boolean>(false);
   const [jukeboxTrack, setJukeboxTrack] = useState<JukeboxTrackId>('off');
   const [profile, setProfile] = useState<PlayerProfileState>(() => loadPlayerProfile());
   const [cashToast, setCashToast] = useState<{ amount: number; reason: string; key: number } | null>(
@@ -206,6 +256,8 @@ export const App: React.FC = () => {
   const [match, setMatch] = useState<PoolMatchState>(() =>
     createInitialMatch({ variant: '8ball', mode: 'ai', aiDifficulty: 'hustler', barVibe: 'classic' }),
   );
+  const matchRef = useRef(match);
+  matchRef.current = match;
   const [spin, setSpin] = useState<CueSpin>({ x: 0, y: 0 });
   const matchPhaseRef = useRef(match.phase);
   matchPhaseRef.current = match.phase;
@@ -347,8 +399,28 @@ export const App: React.FC = () => {
       mode: PlayMode;
       aiDifficulty: AiDifficulty;
       barVibe?: BarVibe;
+      customNames?: [string, string];
       keepScore?: boolean;
     }) => {
+      // If currently in an Online 1v1 room and clicking New Rack / Rematch / Variant switch:
+      if (opts.mode === 'online' && onlineClientRef.current?.isConnected()) {
+        if (onlineRoleRef.current === 2) {
+          // Guest asks Host to generate the authoritative rack so both peers start identically!
+          onlineClientRef.current.send({
+            type: 'rackRequest',
+            variant: opts.variant,
+            keepScore: Boolean(opts.keepScore),
+          });
+          return;
+        }
+      } else if (opts.mode !== 'online' && onlineClientRef.current) {
+        // Switching back to offline AI / 2P Local / Practice cleanly closes any online room
+        onlineClientRef.current.disconnect(false);
+        setOnlineRole(null);
+        setOnlineRoomCode('');
+        setOnlineStatus('idle');
+      }
+
       billiardAudio.stopBrawlMusic();
       const freshBalls = createRack(opts.variant);
       ballsRef.current = freshBalls;
@@ -357,23 +429,308 @@ export const App: React.FC = () => {
       sharedShotLegalTargetsRef.current = [];
       sharedShotWasOnEightRef.current = false;
       sharedAiPlanRef.current = null;
+      remoteAimRef.current = null;
+      remoteShotQueueRef.current = null;
+      pendingTurnSyncRef.current = null;
+      isRemoteShotRef.current = false;
       setUiBalls([...freshBalls]);
       setSpin({ x: 0, y: 0 });
       setRackVersion((v) => v + 1);
-      setMatch((prev) =>
-        createInitialMatch({
-          variant: opts.variant,
-          mode: opts.mode,
-          aiDifficulty: opts.aiDifficulty,
-          barVibe: opts.barVibe ?? prev.barVibe,
-          p1Wins: opts.keepScore ? prev.p1Wins : 0,
-          p2Wins: opts.keepScore ? prev.p2Wins : 0,
-          brawlWins: opts.keepScore ? prev.brawlWins : 0,
-          brawlLosses: opts.keepScore ? prev.brawlLosses : 0,
-        }),
-      );
+
+      const prevMatch = matchRef.current;
+      const nextMatch = createInitialMatch({
+        variant: opts.variant,
+        mode: opts.mode,
+        aiDifficulty: opts.aiDifficulty,
+        barVibe: opts.barVibe ?? prevMatch.barVibe,
+        customNames:
+          opts.customNames ?? (opts.mode === 'online' ? prevMatch.playerNames : undefined),
+        p1Wins: opts.keepScore ? prevMatch.p1Wins : 0,
+        p2Wins: opts.keepScore ? prevMatch.p2Wins : 0,
+        brawlWins: opts.keepScore ? prevMatch.brawlWins : 0,
+        brawlLosses: opts.keepScore ? prevMatch.brawlLosses : 0,
+      });
+      setMatch(nextMatch);
+
+      if (opts.mode === 'online' && onlineRoleRef.current === 1 && onlineClientRef.current?.isConnected()) {
+        onlineClientRef.current.send({
+          type: 'rackSync',
+          balls: serializeBalls(freshBalls),
+          match: extractSyncedMatchFields(nextMatch),
+        });
+      }
     },
     [],
+  );
+
+  // Open Join Room modal automatically if launched from a shared invite URL (?room=XXXXX)
+  useEffect(() => {
+    if (initialInviteCode) {
+      setShowOnlineModal(true);
+    }
+  }, [initialInviteCode]);
+
+  const showEmoteBanner = useCallback((from: string, text: string) => {
+    setEmoteToast({ from, text, key: Date.now() });
+    if (emoteToastTimerRef.current !== null) {
+      window.clearTimeout(emoteToastTimerRef.current);
+    }
+    emoteToastTimerRef.current = window.setTimeout(() => {
+      setEmoteToast(null);
+      emoteToastTimerRef.current = null;
+    }, 2800);
+  }, []);
+
+  const applyRemoteRackOrTurn = useCallback(
+    (syncedBalls: ReturnType<typeof serializeBalls>, syncedMatch: ReturnType<typeof extractSyncedMatchFields>, isNewRack: boolean) => {
+      if (isNewRack || ballsRef.current.length !== syncedBalls.length) {
+        const fresh = createRack(syncedMatch.variant);
+        applySerializedBalls(fresh, syncedBalls);
+        ballsRef.current = fresh;
+        setRackVersion((v) => v + 1);
+      } else {
+        applySerializedBalls(ballsRef.current, syncedBalls);
+      }
+      setUiBalls([...ballsRef.current]);
+      setSpin({ x: 0, y: 0 });
+      sharedAimAngleRef.current = 0;
+      remoteAimRef.current = null;
+      remoteShotQueueRef.current = null;
+      pendingTurnSyncRef.current = null;
+      isRemoteShotRef.current = false;
+
+      setMatch((prev) => ({
+        ...prev,
+        mode: 'online',
+        barVibe: 'chill',
+        variant: syncedMatch.variant,
+        currentPlayer: syncedMatch.currentPlayer,
+        playerNames: syncedMatch.playerNames,
+        groups: syncedMatch.groups,
+        isBreakShot: syncedMatch.isBreakShot,
+        ballInHand: syncedMatch.ballInHand,
+        behindHeadString: syncedMatch.behindHeadString,
+        calledPocketId: syncedMatch.calledPocketId,
+        phase: syncedMatch.phase,
+        winner: syncedMatch.winner,
+        winReason: syncedMatch.winReason,
+        statusBanner: syncedMatch.statusBanner,
+        statusTone: syncedMatch.statusTone,
+        shotCount: syncedMatch.shotCount,
+        hotStreak: syncedMatch.hotStreak,
+        p1Wins: syncedMatch.p1Wins,
+        p2Wins: syncedMatch.p2Wins,
+        brawlTrigger: null,
+        brawlPrePhase: null,
+      }));
+    },
+    [],
+  );
+
+  const ensureOnlineClient = useCallback(() => {
+    if (onlineClientRef.current) return onlineClientRef.current;
+
+    const client = new PoolOnlineClient({
+      onStatusChange: (st, msg) => {
+        setOnlineStatus(st);
+        setOnlineMessage(msg ?? '');
+      },
+      onPeerConnected: (role) => {
+        setOnlineRole(role);
+        if (role === 2) {
+          // Guest introduces themselves to Host so Host sends the authoritative rack & match state!
+          client.send({
+            type: 'hello',
+            name: onlineNameRef.current.trim() || 'Guest',
+          });
+        }
+      },
+      onPeerDisconnected: () => {
+        setMatch((prev) =>
+          prev.mode === 'online'
+            ? {
+                ...prev,
+                statusBanner: 'Opponent disconnected · Open Online 1v1 to host a new room',
+                statusTone: 'foul',
+              }
+            : prev,
+        );
+      },
+      onPacket: (pkt: OnlinePacket) => {
+        if (pkt.type === 'hello' && onlineRoleRef.current === 1) {
+          const hostName = onlineNameRef.current.trim() || 'Host';
+          const guestName = pkt.name.trim() || 'Guest';
+          const variant = hostVariantRef.current;
+          const freshBalls = createRack(variant);
+          ballsRef.current = freshBalls;
+          setUiBalls([...freshBalls]);
+          setSpin({ x: 0, y: 0 });
+          setRackVersion((v) => v + 1);
+          const freshMatch = createInitialMatch({
+            variant,
+            mode: 'online',
+            aiDifficulty: 'hustler',
+            barVibe: 'chill',
+            customNames: [hostName, guestName],
+          });
+          setMatch(freshMatch);
+          setShowOnlineModal(false);
+          billiardAudio.playCashChime();
+
+          client.send({
+            type: 'welcome',
+            hostName,
+            balls: serializeBalls(freshBalls),
+            match: extractSyncedMatchFields(freshMatch),
+          });
+        } else if (pkt.type === 'welcome') {
+          applyRemoteRackOrTurn(pkt.balls, pkt.match, true);
+          setShowOnlineModal(false);
+          billiardAudio.playCashChime();
+        } else if (pkt.type === 'aim') {
+          remoteAimRef.current = { angle: pkt.angle, pullPower: pkt.pullPower, spin: pkt.spin };
+        } else if (pkt.type === 'cuePos') {
+          const cue = ballsRef.current.find((b) => b.id === 0);
+          if (cue) {
+            cue.x = pkt.x;
+            cue.y = pkt.y;
+            cue.pocketed = false;
+            cue.dropping = false;
+          }
+        } else if (pkt.type === 'callPocket') {
+          setMatch((prev) => ({
+            ...prev,
+            calledPocketId: pkt.pocketId,
+            statusBanner: `${prev.playerNames[prev.currentPlayer - 1]} called a pocket for the 8-Ball`,
+            statusTone: 'good',
+          }));
+        } else if (pkt.type === 'shot') {
+          remoteShotQueueRef.current = {
+            seq: pkt.seq,
+            angle: pkt.angle,
+            power: pkt.power,
+            spin: pkt.spin,
+            calledPocketId: pkt.calledPocketId,
+            cueX: pkt.cueX,
+            cueY: pkt.cueY,
+          };
+        } else if (pkt.type === 'turnSync') {
+          if (matchRef.current.phase === 'shooting' && isRemoteShotRef.current) {
+            pendingTurnSyncRef.current = { seq: pkt.seq, balls: pkt.balls, match: pkt.match };
+          } else {
+            applyRemoteRackOrTurn(pkt.balls, pkt.match, false);
+          }
+        } else if (pkt.type === 'rackRequest' && onlineRoleRef.current === 1) {
+          startFreshRack({
+            variant: pkt.variant,
+            mode: 'online',
+            aiDifficulty: 'hustler',
+            keepScore: pkt.keepScore,
+          });
+        } else if (pkt.type === 'rackSync') {
+          applyRemoteRackOrTurn(pkt.balls, pkt.match, true);
+        } else if (pkt.type === 'emote') {
+          showEmoteBanner(pkt.fromName, pkt.text);
+        }
+      },
+    });
+
+    onlineClientRef.current = client;
+    return client;
+  }, [applyRemoteRackOrTurn, showEmoteBanner, startFreshRack]);
+
+  useEffect(() => {
+    return () => {
+      onlineClientRef.current?.disconnect(true);
+      if (emoteToastTimerRef.current !== null) {
+        window.clearTimeout(emoteToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleHostOnlineRoom = useCallback(
+    (variant: PoolVariant) => {
+      hostVariantRef.current = variant;
+      savePlayerName(onlineNameRef.current);
+      const client = ensureOnlineClient();
+      const code = client.hostRoom();
+      setOnlineRoomCode(code);
+      setOnlineRole(1);
+    },
+    [ensureOnlineClient],
+  );
+
+  const handleJoinOnlineRoom = useCallback(
+    (code: string) => {
+      savePlayerName(onlineNameRef.current);
+      const client = ensureOnlineClient();
+      setOnlineRoomCode(code);
+      setOnlineRole(2);
+      client.joinRoom(code);
+    },
+    [ensureOnlineClient],
+  );
+
+  const handleLeaveOnlineRoom = useCallback(() => {
+    onlineClientRef.current?.disconnect(false);
+    setOnlineRole(null);
+    setOnlineRoomCode('');
+    setOnlineStatus('idle');
+    setOnlineMessage('');
+    setShowOnlineModal(false);
+    if (matchRef.current.mode === 'online') {
+      startFreshRack({
+        variant: matchRef.current.variant,
+        mode: 'ai',
+        aiDifficulty: 'hustler',
+        keepScore: false,
+      });
+    }
+  }, [startFreshRack]);
+
+  const handleSendQuickEmote = useCallback(
+    (text: string) => {
+      const myName = onlineNameRef.current.trim() || (onlineRole === 1 ? 'Host' : 'Guest');
+      onlineClientRef.current?.send({ type: 'emote', text, fromName: myName });
+      showEmoteBanner(myName, text);
+    },
+    [onlineRole, showEmoteBanner],
+  );
+
+  const onlineBridge = useMemo<OnlineTableBridge>(
+    () => ({
+      role: onlineRole,
+      remoteAimRef,
+      remoteShotQueueRef,
+      pendingTurnSyncRef,
+      isRemoteShotRef,
+      onSendAim: (angle, pullPower, shotSpin) => {
+        onlineClientRef.current?.sendAimThrottled(angle, pullPower, shotSpin);
+      },
+      onSendCuePos: (x, y) => {
+        onlineClientRef.current?.sendCuePosThrottled(x, y);
+      },
+      onSendCallPocket: (pocketId) => {
+        onlineClientRef.current?.send({ type: 'callPocket', pocketId });
+      },
+      onSendShot: (cmd) => {
+        const seq = ++shotSeqCounterRef.current;
+        onlineClientRef.current?.send({ type: 'shot', seq, ...cmd });
+        return seq;
+      },
+      onSendTurnSync: (seq, balls, nextMatch) => {
+        onlineClientRef.current?.send({
+          type: 'turnSync',
+          seq,
+          balls: serializeBalls(balls),
+          match: extractSyncedMatchFields(nextMatch),
+        });
+      },
+      onConsumeTurnSync: (sync) => {
+        applyRemoteRackOrTurn(sync.balls, sync.match, false);
+      },
+    }),
+    [onlineRole, applyRemoteRackOrTurn],
   );
 
   const handleApplySetup = useCallback(
@@ -417,7 +774,7 @@ export const App: React.FC = () => {
     match.variant === '9ball' ? getLowestRemainingBallId(uiBalls) : null;
 
   const isHumanAiming =
-    match.phase === 'aiming' && (match.mode !== 'ai' || match.currentPlayer === 1);
+    match.phase === 'aiming' && isLocalPlayerTurn(match, onlineRole);
 
   const p1OnEight =
     match.variant === '8ball' && isPlayerOnEightBall(uiBalls, match.groups[0]);
@@ -604,6 +961,28 @@ export const App: React.FC = () => {
 
           <button
             type="button"
+            className={`pill-btn online-nav-btn ${
+              onlineStatus === 'connected'
+                ? 'is-connected'
+                : onlineStatus === 'waiting'
+                ? 'is-waiting'
+                : ''
+            }`}
+            onClick={() => setShowOnlineModal(true)}
+            title="Play 1v1 online against a friend anywhere via room code"
+          >
+            {onlineStatus === 'connected' ? <Wifi size={14} /> : <Globe size={14} />}
+            <span>
+              {onlineStatus === 'connected'
+                ? `Live · ${onlineRoomCode}`
+                : onlineStatus === 'waiting'
+                ? `Room ${onlineRoomCode}`
+                : 'Online 1v1'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             className="pill-btn"
             onClick={() => setShowSetup(true)}
             title="Game variant, AI level, table felt, and aim guide"
@@ -677,6 +1056,30 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {/* Live Online 1v1 Quick Emotes & Incoming Reaction Toast */}
+        {match.mode === 'online' && onlineStatus === 'connected' && (
+          <div className="online-emote-bar">
+            <MessageSquare size={12} />
+            {(['Nice shot!', 'Good luck!', 'Close one!', 'GG!'] as const).map((msg) => (
+              <button
+                key={msg}
+                type="button"
+                className="emote-chip"
+                onClick={() => handleSendQuickEmote(msg)}
+              >
+                {msg}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {emoteToast && (
+          <div key={emoteToast.key} className="emote-toast-float" role="status">
+            <strong>{emoteToast.from}:</strong>
+            <span>{emoteToast.text}</span>
+          </div>
+        )}
+
         {cameraMode === 'top' && match.phase !== 'brawling' ? (
           <PoolTableCanvas
             ballsRef={ballsRef}
@@ -691,6 +1094,7 @@ export const App: React.FC = () => {
             shotLegalTargetsRef={sharedShotLegalTargetsRef}
             shotWasOnEightRef={sharedShotWasOnEightRef}
             aiPlanRef={sharedAiPlanRef}
+            online={onlineBridge}
             onSyncBallsUi={setUiBalls}
             onMatchUpdate={setMatch}
             onResetSpin={handleResetSpin}
@@ -707,12 +1111,13 @@ export const App: React.FC = () => {
             aimGuideLevel={aimGuideLevel}
             rackVersion={rackVersion}
             cameraMode={cameraMode}
-            setupOpen={showSetup || showCueShop}
+            setupOpen={showSetup || showCueShop || showOnlineModal}
             aimAngleRef={sharedAimAngleRef}
             telemetryRef={sharedTelemetryRef}
             shotLegalTargetsRef={sharedShotLegalTargetsRef}
             shotWasOnEightRef={sharedShotWasOnEightRef}
             aiPlanRef={sharedAiPlanRef}
+            online={onlineBridge}
             onCameraModeChange={setCameraMode}
             onSyncBallsUi={setUiBalls}
             onMatchUpdate={setMatch}
@@ -834,6 +1239,29 @@ export const App: React.FC = () => {
         onInstantThemeChange={setThemeId}
         onInstantAimChange={setAimGuideLevel}
         onInstantBarVibeChange={handleInstantBarVibeChange}
+        onOpenOnlineLobby={() => setShowOnlineModal(true)}
+      />
+
+      <OnlineModal
+        open={showOnlineModal}
+        status={onlineStatus}
+        statusMessage={onlineMessage}
+        roomCode={onlineRoomCode}
+        role={onlineRole}
+        playerName={onlinePlayerName}
+        opponentName={
+          onlineRole === 1 ? match.playerNames[1] : match.playerNames[0]
+        }
+        variant={match.variant}
+        initialJoinCode={initialInviteCode}
+        onPlayerNameChange={(v) => {
+          setOnlinePlayerName(v);
+          savePlayerName(v);
+        }}
+        onHostRoom={handleHostOnlineRoom}
+        onJoinRoom={handleJoinOnlineRoom}
+        onLeaveRoom={handleLeaveOnlineRoom}
+        onClose={() => setShowOnlineModal(false)}
       />
 
       <CueShopModal

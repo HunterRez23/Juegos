@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bot, Compass, Flame, Palette, Play, Sparkles, Users, X } from 'lucide-react';
+import { Bot, Compass, Flame, Globe, Palette, Play, Sparkles, Users, X } from 'lucide-react';
 import { TABLE_THEMES } from '../game/table';
 import {
   AiDifficulty,
@@ -30,6 +30,7 @@ interface SetupModalProps {
   onInstantThemeChange: (id: TableThemeId) => void;
   onInstantAimChange: (level: AimGuideLevel) => void;
   onInstantBarVibeChange: (vibe: BarVibe) => void;
+  onOpenOnlineLobby: () => void;
 }
 
 export const SetupModal: React.FC<SetupModalProps> = ({
@@ -45,6 +46,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   onInstantThemeChange,
   onInstantAimChange,
   onInstantBarVibeChange,
+  onOpenOnlineLobby,
 }) => {
   const [variant, setVariant] = useState<PoolVariant>(initialVariant);
   const [mode, setMode] = useState<PlayMode>(initialMode);
@@ -101,7 +103,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({
           {/* Opponent Mode */}
           <div className="setup-group">
             <label className="group-label">Play Mode</label>
-            <div className="three-col-grid">
+            <div className="four-col-grid">
               <button
                 type="button"
                 className={`seg-card ${mode === 'ai' ? 'is-active' : ''}`}
@@ -109,6 +111,17 @@ export const SetupModal: React.FC<SetupModalProps> = ({
               >
                 <Bot size={16} />
                 <strong>vs. AI</strong>
+              </button>
+              <button
+                type="button"
+                className={`seg-card ${mode === 'online' ? 'is-active' : ''}`}
+                onClick={() => {
+                  onClose();
+                  onOpenOnlineLobby();
+                }}
+              >
+                <Globe size={16} />
+                <strong>Online 1v1</strong>
               </button>
               <button
                 type="button"

@@ -1,5 +1,6 @@
 export type PoolVariant = '8ball' | '9ball';
-export type PlayMode = 'ai' | 'pvp' | 'practice';
+export type PlayMode = 'ai' | 'pvp' | 'online' | 'practice';
+export type OnlineRole = 1 | 2;
 export type AiDifficulty = 'club' | 'hustler' | 'pro';
 export type AimGuideLevel = 'full' | 'short' | 'none';
 export type TableThemeId = 'emerald' | 'tourBlue' | 'burgundy' | 'obsidian';

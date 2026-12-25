@@ -2,7 +2,7 @@ const GAMES = {
   pool: {
     id: 'pool',
     title: 'BREAKPOINT 3D — Billiards',
-    url: './games/pool/',
+    url: './games/pool/?v=2',
   },
   'vs-racing': {
     id: 'vs-racing',
@@ -51,7 +51,7 @@ function refreshLastPlayedBadge() {
   }
 }
 
-function launchGame(gameId, updateHash = true) {
+function launchGame(gameId, updateHash = true, extraQuery = '') {
   const game = GAMES[gameId];
   if (!game) return;
 
@@ -68,11 +68,17 @@ function launchGame(gameId, updateHash = true) {
     tab.classList.toggle('is-active', tab.dataset.switch === gameId);
   }
 
-  gameFrame.src = game.url;
+  let targetUrl = game.url;
+  if (extraQuery) {
+    const sep = targetUrl.includes('?') ? '&' : '?';
+    targetUrl = `${targetUrl}${sep}${extraQuery.replace(/^\?/, '')}`;
+  }
+  gameFrame.src = targetUrl;
   gameFrame.title = game.title;
 
-  if (updateHash && window.location.hash !== `#${gameId}`) {
-    window.history.pushState(null, '', `#${gameId}`);
+  const desiredHash = extraQuery ? `#${gameId}?${extraQuery.replace(/^\?/, '')}` : `#${gameId}`;
+  if (updateHash && window.location.hash !== desiredHash) {
+    window.history.pushState(null, '', desiredHash);
   }
 
   gameFrame.addEventListener(
@@ -172,11 +178,14 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === '4') launchGame('maze');
 });
 
-// Sync with browser Back/Forward & deep-link hashes (#pool, #vs-racing, #word-search)
+// Sync with browser Back/Forward & deep-link hashes (#pool, #pool?room=K7M9P, #vs-racing, #word-search, #maze)
 function syncFromHash() {
-  const hashId = window.location.hash.replace(/^#/, '');
+  const rawHash = window.location.hash.replace(/^#/, '');
+  const [hashId, hashQuery = ''] = rawHash.split('?');
   if (hashId && GAMES[hashId]) {
-    if (activeGameId !== hashId) launchGame(hashId, false);
+    if (activeGameId !== hashId || hashQuery) {
+      launchGame(hashId, false, hashQuery);
+    }
   } else if (activeGameId !== null) {
     returnToHub(false);
   }

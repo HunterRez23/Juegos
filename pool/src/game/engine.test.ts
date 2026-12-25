@@ -10,6 +10,13 @@ import {
   triggerPlayerBrawlAction,
 } from './brawl';
 import {
+  applySerializedBalls,
+  generateRoomCode,
+  isLocalPlayerTurn,
+  normalizeRoomCode,
+  serializeBalls,
+} from './online';
+import {
   buyOrEquipCue,
   createDefaultProfile,
   getNextJukeboxTrackId,
@@ -553,5 +560,32 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
     expect(getNextJukeboxTrackId('jazz')).toBe('blues');
     expect(getNextJukeboxTrackId('blues')).toBe('synth');
     expect(getNextJukeboxTrackId('synth')).toBe('off');
+  });
+
+  it('validates Online 1v1 room codes, ball serialization round-trip, and Host/Guest turn gating', () => {
+    const code = generateRoomCode();
+    expect(code).toMatch(/^[A-Z2-9]{5}$/);
+    expect(normalizeRoomCode('  k7-m9p! ')).toBe('K7M9P');
+
+    const srcBalls = createRack('8ball');
+    srcBalls[0].x = 312.456;
+    srcBalls[0].y = 188.123;
+    srcBalls[3].pocketed = true;
+    const synced = serializeBalls(srcBalls);
+
+    const dstBalls = createRack('8ball');
+    applySerializedBalls(dstBalls, synced);
+    expect(dstBalls[0].x).toBeCloseTo(312.456, 2);
+    expect(dstBalls[0].y).toBeCloseTo(188.123, 2);
+    expect(dstBalls[3].pocketed).toBe(true);
+
+    const baseMatch = {
+      mode: 'online' as const,
+      currentPlayer: 1 as const,
+    } as Parameters<typeof isLocalPlayerTurn>[0];
+    expect(isLocalPlayerTurn(baseMatch, 1)).toBe(true);
+    expect(isLocalPlayerTurn(baseMatch, 2)).toBe(false);
+    expect(isLocalPlayerTurn({ ...baseMatch, currentPlayer: 2 }, 2)).toBe(true);
+    expect(isLocalPlayerTurn({ ...baseMatch, currentPlayer: 2 }, 1)).toBe(false);
   });
 });
