@@ -1,59 +1,58 @@
-import { MazeMode, MazeSizeId } from './types';
+import { MazeDifficultyId, MazeShapeId } from './types';
 
-export interface MazeRecords {
-  bestScore: number;
-  highestFloor: number;
-  bestTimes: Record<string, number>; // `${mode}:${sizeId}` -> seconds
-  totalClears: number;
+export interface ClassicMazeRecords {
+  solvedCount: number;
+  streak: number;
+  bestTimes: Record<string, number>; // `${difficulty}:${shape}` -> seconds
 }
 
-const STORAGE_KEY = 'lumina_maze_records_v1';
+const STORAGE_KEY = 'classic_paper_maze_records_v1';
 
-const DEFAULT_RECORDS: MazeRecords = {
-  bestScore: 0,
-  highestFloor: 1,
+const DEFAULT_RECORDS: ClassicMazeRecords = {
+  solvedCount: 0,
+  streak: 0,
   bestTimes: {},
-  totalClears: 0,
 };
 
-export function loadMazeRecords(): MazeRecords {
+export function loadClassicRecords(): ClassicMazeRecords {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_RECORDS, bestTimes: {} };
-    const parsed = JSON.parse(raw) as Partial<MazeRecords>;
+    const p = JSON.parse(raw) as Partial<ClassicMazeRecords>;
     return {
-      bestScore: typeof parsed.bestScore === 'number' ? parsed.bestScore : 0,
-      highestFloor: typeof parsed.highestFloor === 'number' ? parsed.highestFloor : 1,
-      bestTimes: parsed.bestTimes && typeof parsed.bestTimes === 'object' ? parsed.bestTimes : {},
-      totalClears: typeof parsed.totalClears === 'number' ? parsed.totalClears : 0,
+      solvedCount: typeof p.solvedCount === 'number' ? p.solvedCount : 0,
+      streak: typeof p.streak === 'number' ? p.streak : 0,
+      bestTimes: p.bestTimes && typeof p.bestTimes === 'object' ? p.bestTimes : {},
     };
   } catch {
     return { ...DEFAULT_RECORDS, bestTimes: {} };
   }
 }
 
-export function saveFloorClearRecord(opts: {
-  mode: MazeMode;
-  sizeId: MazeSizeId;
-  floor: number;
+export function recordClassicSolve(opts: {
+  difficulty: MazeDifficultyId;
+  shape: MazeShapeId;
   elapsedSec: number;
-  totalScore: number;
-}): { records: MazeRecords; isNewBestTime: boolean } {
-  const rec = loadMazeRecords();
-  const key = `${opts.mode}:${opts.sizeId}`;
-  const prevBest = rec.bestTimes[key];
-  const isNewBestTime = prevBest === undefined || opts.elapsedSec < prevBest;
-  if (isNewBestTime) {
-    rec.bestTimes[key] = Number(opts.elapsedSec.toFixed(2));
+  assisted: boolean;
+}): { records: ClassicMazeRecords; isNewBest: boolean } {
+  const rec = loadClassicRecords();
+  rec.solvedCount += 1;
+  rec.streak = opts.assisted ? 0 : rec.streak + 1;
+
+  const key = `${opts.difficulty}:${opts.shape}`;
+  let isNewBest = false;
+  if (!opts.assisted) {
+    const prev = rec.bestTimes[key];
+    if (prev === undefined || opts.elapsedSec < prev) {
+      rec.bestTimes[key] = Number(opts.elapsedSec.toFixed(1));
+      isNewBest = true;
+    }
   }
-  rec.bestScore = Math.max(rec.bestScore, opts.totalScore);
-  rec.highestFloor = Math.max(rec.highestFloor, opts.floor + 1);
-  rec.totalClears += 1;
 
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(rec));
   } catch {
-    // Ignore storage quota errors
+    // Ignore storage errors
   }
-  return { records: rec, isNewBestTime };
+  return { records: rec, isNewBest };
 }

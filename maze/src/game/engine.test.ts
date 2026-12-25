@@ -1,141 +1,128 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createMazeGameState,
-  resolvePlayerWallCollisions,
-  stepMazeSimulation,
-  triggerSonarPulse,
+  backtrackToLastJunction,
+  canStepBetween,
+  clearPenTrail,
+  createClassicMazeState,
+  movePenTowardCell,
+  requestHint,
 } from './engine';
-import {
-  computeBfsDistances,
-  findShortestPath,
-  generateMazeLayout,
-  getOpenNeighbors,
-} from './mazeGenerator';
-import { WALL_E, WALL_N, WALL_S, WALL_W } from './types';
+import { findShortestPath, generateClassicMaze, getOpenNeighbors } from './mazeGenerator';
+import { MazeDifficultyId, MazeShapeId } from './types';
 
-describe('Lumina Maze Engine & Procedural Generator', () => {
-  it('generates a fully connected maze where every single cell is reachable from start', () => {
-    for (const sizeId of ['small', 'medium', 'large', 'colossal'] as const) {
-      const layout = generateMazeLayout({
-        sizeId,
-        mode: 'torchlight',
-        themeId: 'amber',
-        floor: 1,
-        seed: 1337,
+describe('Classic Newspaper Maze Generator & Pen Engine', () => {
+  it('generates a solvable unique-path maze for all 4 newspaper shapes and difficulties', () => {
+    const shapes: MazeShapeId[] = ['rectangle', 'circle', 'diamond', 'cross'];
+    const diffs: MazeDifficultyId[] = ['easy', 'medium', 'hard', 'expert'];
+
+    for (const shape of shapes) {
+      const puzzle = generateClassicMaze({
+        difficulty: 'medium',
+        shape,
+        puzzleNumber: 1,
+        seed: 2026,
       });
+      expect(puzzle.activeCellCount).toBeGreaterThan(40);
+      expect(puzzle.solution.length).toBeGreaterThan(10);
+      expect(puzzle.solution[0]).toEqual(puzzle.start);
+      expect(puzzle.solution[puzzle.solution.length - 1]).toEqual(puzzle.exit);
 
-      const dist = computeBfsDistances(layout.grid, layout.start);
-      for (let r = 0; r < layout.rows; r += 1) {
-        for (let c = 0; c < layout.cols; c += 1) {
-          expect(dist[r][c]).toBeGreaterThanOrEqual(0);
-        }
+      // Every step along solution must be a valid open corridor with zero wall crossing
+      for (let i = 0; i < puzzle.solution.length - 1; i += 1) {
+        const a = puzzle.solution[i];
+        const b = puzzle.solution[i + 1];
+        const nbs = getOpenNeighbors(puzzle.grid, a.r, a.c);
+        expect(nbs.some((n) => n.r === b.r && n.c === b.c)).toBe(true);
       }
+    }
 
-      // Outer border walls must remain 100% sealed
-      for (let c = 0; c < layout.cols; c += 1) {
-        expect(layout.grid[0][c].walls & WALL_N).not.toBe(0);
-        expect(layout.grid[layout.rows - 1][c].walls & WALL_S).not.toBe(0);
-      }
-      for (let r = 0; r < layout.rows; r += 1) {
-        expect(layout.grid[r][0].walls & WALL_W).not.toBe(0);
-        expect(layout.grid[r][layout.cols - 1].walls & WALL_E).not.toBe(0);
-      }
+    for (const difficulty of diffs) {
+      const puzzle = generateClassicMaze({
+        difficulty,
+        shape: 'rectangle',
+        puzzleNumber: 2,
+        seed: 999,
+      });
+      const check = findShortestPath(puzzle.grid, puzzle.start, puzzle.exit);
+      expect(check.length).toEqual(puzzle.solution.length);
     }
   });
 
-  it('finds a valid wall-respecting BFS shortest path from start to exit', () => {
-    const layout = generateMazeLayout({
-      sizeId: 'large',
-      mode: 'classic',
-      themeId: 'cyber',
-      floor: 2,
-      seed: 4242,
+  it('never allows pen to draw across a closed wall', () => {
+    const state = createClassicMazeState({
+      difficulty: 'easy',
+      shape: 'rectangle',
+      puzzleNumber: 1,
+      seed: 101,
     });
-    const path = findShortestPath(layout.grid, layout.start, layout.exit);
-    expect(path.length).toBeGreaterThan(10);
-    expect(path[0]).toEqual(layout.start);
-    expect(path[path.length - 1]).toEqual(layout.exit);
-
-    for (let i = 0; i < path.length - 1; i += 1) {
-      const cur = path[i];
-      const next = path[i + 1];
-      const neighbors = getOpenNeighbors(layout.grid, cur.r, cur.c);
-      expect(neighbors.some((n) => n.r === next.r && n.c === next.c)).toBe(true);
+    const head = state.path[0];
+    // Find any neighbor separated by a wall
+    const neighbors = [
+      { r: head.r - 1, c: head.c },
+      { r: head.r + 1, c: head.c },
+      { r: head.r, c: head.c - 1 },
+      { r: head.r, c: head.c + 1 },
+    ];
+    for (const nb of neighbors) {
+      if (!canStepBetween(state, head, nb)) {
+        const res = movePenTowardCell(state, nb);
+        expect(res).toBe('none');
+        expect(state.path.length).toBe(1);
+      }
     }
   });
 
-  it('spawns patrolling sentinels safely outside the player start area', () => {
-    const layout = generateMazeLayout({
-      sizeId: 'colossal',
-      mode: 'torchlight',
-      themeId: 'crimson',
-      floor: 3,
-      seed: 9001,
-    });
-    expect(layout.sentinels.length).toBeGreaterThanOrEqual(4);
-    for (const s of layout.sentinels) {
-      const dist = Math.hypot(s.x - (layout.start.c + 0.5), s.y - (layout.start.r + 0.5));
-      expect(dist).toBeGreaterThanOrEqual(4.0);
-      expect(s.patrolPath.length).toBeGreaterThanOrEqual(3);
-    }
-  });
-
-  it('strictly blocks player from clipping through sealed walls', () => {
-    const state = createMazeGameState({
-      sizeId: 'small',
-      mode: 'classic',
-      themeId: 'amber',
+  it('advances smoothly along the solution, backtracks cleanly, and solves at the exit', () => {
+    const state = createClassicMazeState({
+      difficulty: 'easy',
+      shape: 'rectangle',
+      puzzleNumber: 3,
       seed: 777,
     });
-    // Cell (0,0) always has WALL_N and WALL_W sealed
-    const resolved = resolvePlayerWallCollisions(state.grid, -2, -2);
-    expect(resolved.x).toBeGreaterThan(0.25);
-    expect(resolved.y).toBeGreaterThan(0.25);
-  });
+    const sol = state.puzzle.solution;
+    expect(sol.length).toBeGreaterThan(4);
 
-  it('unlocks the exit portal after collecting all keys and wins upon entering exit', () => {
-    const state = createMazeGameState({
-      sizeId: 'small',
-      mode: 'classic',
-      themeId: 'emerald',
-      seed: 555,
-    });
-    expect(state.keysTotal).toBeGreaterThanOrEqual(1);
-    expect(state.exitUnlocked).toBe(false);
+    // Draw first 3 steps
+    expect(movePenTowardCell(state, sol[1])).toBe('advanced');
+    expect(movePenTowardCell(state, sol[2])).toBe('advanced');
+    expect(movePenTowardCell(state, sol[3])).toBe('advanced');
+    expect(state.path.length).toBe(4);
 
-    // Move onto every key and tick simulation
-    for (const item of state.collectibles.filter((i) => i.kind === 'key')) {
-      state.player.x = item.x;
-      state.player.y = item.y;
-      stepMazeSimulation(state, { x: 0, y: 0, dashPressed: false, sonarPressed: false }, 0.016);
+    // Dragging back onto sol[1] cleanly erases back to sol[1]!
+    expect(movePenTowardCell(state, sol[1])).toBe('backtracked');
+    expect(state.path.length).toBe(2);
+
+    // Requesting hint returns a crisp guide path
+    expect(requestHint(state)).toBe(true);
+    expect(state.hintPath.length).toBeGreaterThan(1);
+
+    // Trace remaining solution to Finish
+    let lastRes = 'none';
+    for (let i = 2; i < sol.length; i += 1) {
+      lastRes = movePenTowardCell(state, sol[i]);
     }
-    expect(state.exitUnlocked).toBe(true);
+    expect(lastRes).toBe('solved');
+    expect(state.status).toBe('solved');
 
-    // Step onto exit portal -> win!
-    state.player.x = state.exit.c + 0.5;
-    state.player.y = state.exit.r + 0.5;
-    const evs = stepMazeSimulation(
-      state,
-      { x: 0, y: 0, dashPressed: false, sonarPressed: false },
-      0.016,
-    );
-    expect(state.status).toBe('won');
-    expect(state.starsEarned).toBeGreaterThanOrEqual(1);
-    expect(evs.some((e) => e.type === 'win')).toBe(true);
+    // Clear resets back to start cleanly
+    clearPenTrail(state);
+    expect(state.path.length).toBe(1);
   });
 
-  it('sonar pulse computes a live hint path toward objective and sets cooldown', () => {
-    const state = createMazeGameState({
-      sizeId: 'medium',
-      mode: 'torchlight',
-      themeId: 'cyber',
-      seed: 1234,
+  it('backtracks cleanly to the previous junction or start', () => {
+    const state = createClassicMazeState({
+      difficulty: 'medium',
+      shape: 'circle',
+      puzzleNumber: 4,
+      seed: 404,
     });
-    const ok = triggerSonarPulse(state);
-    expect(ok).toBe(true);
-    expect(state.sonarPath.length).toBeGreaterThan(1);
-    expect(state.sonarCooldown).toBeGreaterThan(0);
-    // Cannot spam while on cooldown
-    expect(triggerSonarPulse(state)).toBe(false);
+    const sol = state.puzzle.solution;
+    for (let i = 1; i <= Math.min(6, sol.length - 1); i += 1) {
+      movePenTowardCell(state, sol[i]);
+    }
+    const before = state.path.length;
+    expect(backtrackToLastJunction(state)).toBe(true);
+    expect(state.path.length).toBeLessThan(before);
+    expect(state.path.length).toBeGreaterThanOrEqual(1);
   });
 });

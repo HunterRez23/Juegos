@@ -1,129 +1,156 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Compass,
-  Flame,
-  Gem,
-  KeyRound,
-  Map as MapIcon,
-  Play,
-  Radar,
+  CheckCircle2,
+  Eraser,
+  Eye,
+  EyeOff,
+  Lightbulb,
+  PenTool,
+  Printer,
   RefreshCw,
-  RotateCcw,
-  Shield,
-  Sparkles,
-  Star,
   Timer,
   Trophy,
+  Undo2,
   Volume2,
   VolumeX,
-  Zap,
 } from 'lucide-react';
 import { mazeAudio } from './game/audio';
-import { buildHudSnapshot, createMazeGameState, stepMazeSimulation } from './game/engine';
-import { createCamera2D, renderMazeScene } from './game/renderer';
-import { loadMazeRecords, MazeRecords, saveFloorClearRecord } from './game/storage';
-import { MAZE_SIZES, MAZE_THEMES, SIZE_ORDER, THEME_ORDER } from './game/themes';
-import { HudSnapshot, MazeGameState, MazeMode, MazeSizeId, MazeThemeId } from './game/types';
+import {
+  backtrackToLastJunction,
+  clearPenTrail,
+  createClassicMazeState,
+  movePenTowardCell,
+  PenStepResult,
+  requestHint,
+  stepPenCardinal,
+} from './game/engine';
+import { canvasPointToCell, MazeBoardMetrics, renderClassicMaze } from './game/renderer';
+import { ClassicMazeRecords, loadClassicRecords, recordClassicSolve } from './game/storage';
+import { DIFFICULTIES, DIFFICULTY_ORDER, PAPER_THEMES, SHAPES, THEME_ORDER } from './game/themes';
+import { ClassicMazeState, MazeDifficultyId, MazeShapeId, PaperThemeId } from './game/types';
 
-function formatClock(sec: number): string {
-  const s = Math.max(0, sec);
-  const mins = Math.floor(s / 60);
-  const rem = Math.floor(s % 60);
-  const tenths = Math.floor((s * 10) % 10);
-  return `${mins}:${String(rem).padStart(2, '0')}.${tenths}`;
+function formatTime(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
 export default function App() {
-  const [mode, setMode] = useState<MazeMode>('torchlight');
-  const [sizeId, setSizeId] = useState<MazeSizeId>('medium');
-  const [themeId, setThemeId] = useState<MazeThemeId>('amber');
+  const [difficulty, setDifficulty] = useState<MazeDifficultyId>('medium');
+  const [shape, setShape] = useState<MazeShapeId>('rectangle');
+  const [themeId, setThemeId] = useState<PaperThemeId>('newspaper');
   const [muted, setMuted] = useState(false);
-  const [showMinimap, setShowMinimap] = useState(true);
-  const [records, setRecords] = useState<MazeRecords>(() => loadMazeRecords());
-  const [newBestBanner, setNewBestBanner] = useState(false);
+  const [records, setRecords] = useState<ClassicMazeRecords>(() => loadClassicRecords());
+  const [puzzleNum, setPuzzleNum] = useState(1);
+
+  const [uiStatus, setUiStatus] = useState<'ready' | 'playing' | 'solved'>('ready');
+  const [uiElapsed, setUiElapsed] = useState(0);
+  const [uiHintsUsed, setUiHintsUsed] = useState(0);
+  const [uiSolutionRevealed, setUiSolutionRevealed] = useState(false);
+  const [isNewBest, setIsNewBest] = useState(false);
+  const [dismissedSolveCard, setDismissedSolveCard] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const metricsRef = useRef<MazeBoardMetrics | null>(null);
+  const themeIdRef = useRef<PaperThemeId>(themeId);
+  themeIdRef.current = themeId;
 
-  const stateRef = useRef<MazeGameState>(
-    createMazeGameState({ sizeId: 'medium', mode: 'torchlight', themeId: 'amber', floor: 1 }),
+  const stateRef = useRef<ClassicMazeState>(
+    createClassicMazeState({ difficulty: 'medium', shape: 'rectangle', puzzleNumber: 1 }),
   );
-  const camRef = useRef(createCamera2D());
+  const smoothTipRef = useRef<{ x: number; y: number }>({
+    x: stateRef.current.puzzle.start.c + 0.5,
+    y: stateRef.current.puzzle.start.r + 0.5,
+  });
 
-  const [hud, setHud] = useState<HudSnapshot>(() => buildHudSnapshot(stateRef.current));
-
+  const isDrawingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
   const keysHeldRef = useRef<Set<string>>(new Set());
-  const queuedDashRef = useRef(false);
-  const queuedSonarRef = useRef(false);
-  const showMinimapRef = useRef(showMinimap);
-  showMinimapRef.current = showMinimap;
+  const keyStepTimerRef = useRef(0);
 
-  const pointerJoystickRef = useRef<{
-    active: boolean;
-    pointerId: number | null;
-    ox: number;
-    oy: number;
-    cx: number;
-    cy: number;
-  }>({ active: false, pointerId: null, ox: 0, oy: 0, cx: 0, cy: 0 });
+  const handleSolveResult = useCallback((res: PenStepResult) => {
+    const st = stateRef.current;
+    if (res === 'advanced') {
+      mazeAudio.playPenStep(false);
+      setUiStatus(st.status);
+    } else if (res === 'backtracked') {
+      mazeAudio.playPenStep(true);
+      setUiStatus(st.status);
+    } else if (res === 'solved') {
+      mazeAudio.playSolved();
+      setUiStatus('solved');
+      setUiElapsed(st.elapsedSec);
+      setDismissedSolveCard(false);
+      const saved = recordClassicSolve({
+        difficulty: st.puzzle.difficulty,
+        shape: st.puzzle.shape,
+        elapsedSec: st.elapsedSec,
+        assisted: st.solutionRevealed,
+      });
+      setRecords(saved.records);
+      setIsNewBest(saved.isNewBest);
+    }
+  }, []);
 
-  const handledEndRef = useRef(false);
+  const generateNewPuzzle = useCallback(
+    (opts?: { nextDiff?: MazeDifficultyId; nextShape?: MazeShapeId }) => {
+      const d = opts?.nextDiff ?? difficulty;
+      const sh = opts?.nextShape ?? shape;
+      const nextNum = puzzleNum + 1;
 
-  const startMaze = useCallback(
-    (opts: {
-      nextMode?: MazeMode;
-      nextSize?: MazeSizeId;
-      nextTheme?: MazeThemeId;
-      floor?: number;
-      totalScore?: number;
-    }) => {
-      const m = opts.nextMode ?? mode;
-      const sz = opts.nextSize ?? sizeId;
-      const th = opts.nextTheme ?? themeId;
-      const fl = opts.floor ?? 1;
-      const sc = opts.totalScore ?? 0;
+      setDifficulty(d);
+      setShape(sh);
+      setPuzzleNum(nextNum);
+      setUiStatus('ready');
+      setUiElapsed(0);
+      setUiHintsUsed(0);
+      setUiSolutionRevealed(false);
+      setIsNewBest(false);
+      setDismissedSolveCard(false);
 
-      setMode(m);
-      setSizeId(sz);
-      setThemeId(th);
-      setNewBestBanner(false);
-      handledEndRef.current = false;
-
-      const fresh = createMazeGameState({
-        mode: m,
-        sizeId: sz,
-        themeId: th,
-        floor: fl,
-        totalScore: sc,
+      const fresh = createClassicMazeState({
+        difficulty: d,
+        shape: sh,
+        puzzleNumber: nextNum,
       });
       stateRef.current = fresh;
-      camRef.current = createCamera2D();
-      setHud(buildHudSnapshot(fresh));
+      smoothTipRef.current = {
+        x: fresh.puzzle.start.c + 0.5,
+        y: fresh.puzzle.start.r + 0.5,
+      };
     },
-    [mode, sizeId, themeId],
+    [difficulty, shape, puzzleNum],
   );
 
-  const handleNextFloor = useCallback(() => {
-    const cur = stateRef.current;
-    startMaze({
-      nextMode: cur.mode,
-      nextSize: cur.sizeId,
-      nextTheme: cur.themeId,
-      floor: cur.floor + 1,
-      totalScore: cur.totalScore,
-    });
-  }, [startMaze]);
+  const handleHint = useCallback(() => {
+    if (requestHint(stateRef.current)) {
+      mazeAudio.playHint();
+      setUiHintsUsed(stateRef.current.hintsUsed);
+    }
+  }, []);
 
-  const handleRestartFloor = useCallback(() => {
-    const cur = stateRef.current;
-    startMaze({
-      nextMode: cur.mode,
-      nextSize: cur.sizeId,
-      nextTheme: cur.themeId,
-      floor: cur.floor,
-      totalScore: cur.status === 'won' ? Math.max(0, cur.totalScore - cur.floorScore) : cur.totalScore,
-    });
-  }, [startMaze]);
+  const handleBacktrack = useCallback(() => {
+    if (backtrackToLastJunction(stateRef.current)) {
+      mazeAudio.playPenStep(true);
+    }
+  }, []);
+
+  const handleClear = useCallback(() => {
+    clearPenTrail(stateRef.current);
+    const st = stateRef.current;
+    smoothTipRef.current = { x: st.puzzle.start.c + 0.5, y: st.puzzle.start.r + 0.5 };
+    setUiStatus(st.status);
+    setDismissedSolveCard(false);
+    mazeAudio.playPenStep(true);
+  }, []);
+
+  const handleToggleSolution = useCallback(() => {
+    const st = stateRef.current;
+    st.solutionRevealed = !st.solutionRevealed;
+    setUiSolutionRevealed(st.solutionRevealed);
+  }, []);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -133,45 +160,46 @@ export default function App() {
     });
   }, []);
 
-  const handleSwitchTheme = useCallback((nextTheme: MazeThemeId) => {
-    setThemeId(nextTheme);
-    stateRef.current.themeId = nextTheme;
-    // Update warp pad colors dynamically when switching themes live!
-    const t = MAZE_THEMES[nextTheme];
-    for (const w of stateRef.current.warps) {
-      w.color = w.pairId % 2 === 0 ? t.warpA : t.warpB;
-    }
-    setHud(buildHudSnapshot(stateRef.current));
+  const handlePrint = useCallback(() => {
+    window.print();
   }, []);
 
-  // Keyboard Listeners (WASD / Arrows + Space/Shift Dash + H Sonar + M Minimap + R Restart)
+  // Keyboard navigation (WASD / Arrow keys + Z Undo + H Hint + C Clear + N New)
   useEffect(() => {
+    const getDirFromCode = (code: string): [-1 | 0 | 1, -1 | 0 | 1] | null => {
+      if (code === 'ArrowUp' || code === 'KeyW') return [-1, 0];
+      if (code === 'ArrowDown' || code === 'KeyS') return [1, 0];
+      if (code === 'ArrowLeft' || code === 'KeyA') return [0, -1];
+      if (code === 'ArrowRight' || code === 'KeyD') return [0, 1];
+      return null;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      const code = e.code;
-      if (
-        code === 'ArrowUp' ||
-        code === 'ArrowDown' ||
-        code === 'ArrowLeft' ||
-        code === 'ArrowRight' ||
-        code === 'Space'
-      ) {
+      const dir = getDirFromCode(e.code);
+      if (dir) {
         e.preventDefault();
+        if (!keysHeldRef.current.has(e.code)) {
+          keysHeldRef.current.add(e.code);
+          keyStepTimerRef.current = 0.14; // Brief initial hold delay before smooth repeat
+          const res = stepPenCardinal(stateRef.current, dir[0], dir[1]);
+          handleSolveResult(res);
+        }
+        return;
       }
 
-      if (!e.repeat) {
-        if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') {
-          queuedDashRef.current = true;
-        } else if (code === 'KeyH') {
-          queuedSonarRef.current = true;
-        } else if (code === 'KeyM') {
-          setShowMinimap((v) => !v);
-        } else if (code === 'KeyR') {
-          handleRestartFloor();
-        } else if (code === 'Enter' && stateRef.current.status === 'won') {
-          handleNextFloor();
-        }
+      if (e.repeat) return;
+      if (e.code === 'KeyZ' || e.code === 'Backspace') {
+        e.preventDefault();
+        handleBacktrack();
+      } else if (e.code === 'KeyH') {
+        handleHint();
+      } else if (e.code === 'KeyC') {
+        handleClear();
+      } else if (e.code === 'KeyN') {
+        generateNewPuzzle();
+      } else if (e.code === 'Enter' && stateRef.current.status === 'solved') {
+        generateNewPuzzle();
       }
-      keysHeldRef.current.add(code);
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
@@ -180,8 +208,8 @@ export default function App() {
 
     const onBlur = () => {
       keysHeldRef.current.clear();
-      pointerJoystickRef.current.active = false;
-      pointerJoystickRef.current.pointerId = null;
+      isDrawingRef.current = false;
+      activePointerIdRef.current = null;
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -192,301 +220,257 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [handleNextFloor, handleRestartFloor]);
+  }, [generateNewPuzzle, handleBacktrack, handleClear, handleHint, handleSolveResult]);
 
-  // Main 60+ FPS Canvas Simulation & Render Loop
+  // Smooth 60 FPS Render & Key-Hold Loop
   useEffect(() => {
     const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
+    const stage = stageRef.current;
+    if (!canvas || !stage) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let cssW = container.clientWidth || 900;
-    let cssH = container.clientHeight || 600;
-    const syncCanvasSize = () => {
-      cssW = Math.max(240, container.clientWidth);
-      cssH = Math.max(240, container.clientHeight);
+    let cssW = stage.clientWidth || 900;
+    let cssH = stage.clientHeight || 600;
+    const resize = () => {
+      cssW = Math.max(240, stage.clientWidth);
+      cssH = Math.max(240, stage.clientHeight);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    syncCanvasSize();
-    const ro = new ResizeObserver(syncCanvasSize);
-    ro.observe(container);
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(stage);
 
     let rafId = 0;
-    let lastTime = performance.now();
-    let lastHudSync = 0;
+    let lastNow = performance.now();
+    let lastClockUi = 0;
 
-    const frame = (now: number) => {
-      rafId = requestAnimationFrame(frame);
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
+    const tick = (now: number) => {
+      rafId = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+      lastNow = now;
 
       const st = stateRef.current;
-      const keys = keysHeldRef.current;
-
-      // Aggregate Keyboard + Pointer Virtual Joystick Input
-      let ix = 0;
-      let iy = 0;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) ix -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) ix += 1;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) iy -= 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) iy += 1;
-
-      const joy = pointerJoystickRef.current;
-      if (joy.active && ix === 0 && iy === 0) {
-        const dx = joy.cx - joy.ox;
-        const dy = joy.cy - joy.oy;
-        const d = Math.hypot(dx, dy);
-        if (d > 8) {
-          const norm = Math.min(1, d / 44);
-          ix = (dx / d) * norm;
-          iy = (dy / d) * norm;
+      if (st.status === 'playing') {
+        st.elapsedSec += dt;
+        if (now - lastClockUi > 200) {
+          lastClockUi = now;
+          setUiElapsed(st.elapsedSec);
         }
       }
 
-      const soundEvents = stepMazeSimulation(
-        st,
-        {
-          x: ix,
-          y: iy,
-          dashPressed: queuedDashRef.current,
-          sonarPressed: queuedSonarRef.current,
-        },
-        dt,
-      );
-      queuedDashRef.current = false;
-      queuedSonarRef.current = false;
+      // Smooth keyboard held-direction stepping
+      if (st.status !== 'solved' && keysHeldRef.current.size > 0) {
+        keyStepTimerRef.current -= dt;
+        if (keyStepTimerRef.current <= 0) {
+          keyStepTimerRef.current = 0.068;
+          const keys = keysHeldRef.current;
+          let dr: -1 | 0 | 1 = 0;
+          let dc: -1 | 0 | 1 = 0;
+          if (keys.has('ArrowUp') || keys.has('KeyW')) dr = -1;
+          else if (keys.has('ArrowDown') || keys.has('KeyS')) dr = 1;
+          else if (keys.has('ArrowLeft') || keys.has('KeyA')) dc = -1;
+          else if (keys.has('ArrowRight') || keys.has('KeyD')) dc = 1;
 
-      if (soundEvents.length > 0) {
-        mazeAudio.playEvents(soundEvents);
+          if (dr !== 0 || dc !== 0) {
+            const res = stepPenCardinal(st, dr, dc);
+            handleSolveResult(res);
+          }
+        }
       }
 
-      // Persist record on first win frame
-      if (st.status === 'won' && !handledEndRef.current) {
-        handledEndRef.current = true;
-        const saved = saveFloorClearRecord({
-          mode: st.mode,
-          sizeId: st.sizeId,
-          floor: st.floor,
-          elapsedSec: st.elapsedSec,
-          totalScore: st.totalScore,
-        });
-        setRecords(saved.records);
-        setNewBestBanner(saved.isNewBestTime);
-        setHud(buildHudSnapshot(st));
-      } else if (st.status === 'lost' && !handledEndRef.current) {
-        handledEndRef.current = true;
-        setHud(buildHudSnapshot(st));
-      }
+      // Smoothly interpolate pen tip dot toward head cell center
+      const head = st.path[st.path.length - 1];
+      const targetX = head.c + 0.5;
+      const targetY = head.r + 0.5;
+      const lerp = 1 - Math.exp(-26 * dt);
+      smoothTipRef.current.x += (targetX - smoothTipRef.current.x) * lerp;
+      smoothTipRef.current.y += (targetY - smoothTipRef.current.y) * lerp;
 
-      renderMazeScene({
+      metricsRef.current = renderClassicMaze({
         ctx,
         width: cssW,
         height: cssH,
         state: st,
-        cam: camRef.current,
-        dt,
-        showMinimap: showMinimapRef.current,
-        pointerJoystick: joy,
+        themeId: themeIdRef.current,
+        timeSec: now / 1000,
+        smoothTip: smoothTipRef.current,
+        isDrawing: isDrawingRef.current,
       });
-
-      if (now - lastHudSync > 85) {
-        lastHudSync = now;
-        setHud(buildHudSnapshot(st));
-      }
     };
 
-    rafId = requestAnimationFrame(frame);
+    rafId = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, []);
+  }, [handleSolveResult]);
 
-  // Touch & Mouse Drag Virtual Joystick directly on canvas (works smoothly on mobile & desktop!)
+  // Pen Drawing Mouse & Touch Handlers!
+  const applyPointerAt = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    const metrics = metricsRef.current;
+    if (!canvas || !metrics) return;
+    const rect = canvas.getBoundingClientRect();
+    const cell = canvasPointToCell(
+      clientX - rect.left,
+      clientY - rect.top,
+      metrics,
+      stateRef.current.puzzle.cols,
+      stateRef.current.puzzle.rows,
+    );
+    if (!cell) return;
+    const res = movePenTowardCell(stateRef.current, cell);
+    handleSolveResult(res);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button === 2) {
+      e.preventDefault();
+      handleBacktrack();
+      return;
+    }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    if (stateRef.current.status !== 'playing') return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    if (stateRef.current.status === 'solved') return;
+
     e.currentTarget.setPointerCapture(e.pointerId);
-    pointerJoystickRef.current = {
-      active: true,
-      pointerId: e.pointerId,
-      ox: x,
-      oy: y,
-      cx: x,
-      cy: y,
-    };
+    isDrawingRef.current = true;
+    activePointerIdRef.current = e.pointerId;
+    applyPointerAt(e.clientX, e.clientY);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const joy = pointerJoystickRef.current;
-    if (!joy.active || joy.pointerId !== e.pointerId) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    joy.cx = e.clientX - rect.left;
-    joy.cy = e.clientY - rect.top;
+    if (!isDrawingRef.current || activePointerIdRef.current !== e.pointerId) return;
+    applyPointerAt(e.clientX, e.clientY);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const joy = pointerJoystickRef.current;
-    if (joy.pointerId === e.pointerId) {
-      joy.active = false;
-      joy.pointerId = null;
+    if (activePointerIdRef.current === e.pointerId) {
+      isDrawingRef.current = false;
+      activePointerIdRef.current = null;
     }
   };
 
-  const activeTheme = MAZE_THEMES[themeId];
-  const bestTimeKey = `${mode}:${sizeId}`;
-  const bestTimeVal = records.bestTimes[bestTimeKey];
+  const theme = PAPER_THEMES[themeId];
+  const bestTimeKey = `${difficulty}:${shape}`;
+  const bestSec = records.bestTimes[bestTimeKey];
 
   return (
     <div
-      className="maze-shell"
-      style={{ '--maze-accent': activeTheme.accentHex } as React.CSSProperties}
+      className={`paper-shell ${theme.isDark ? 'is-dark' : ''}`}
+      style={
+        {
+          '--page-bg': theme.pageBg,
+          '--sheet-bg': theme.sheetBg,
+          '--ink-text': theme.inkText,
+          '--muted-text': theme.mutedText,
+          '--border-col': theme.sheetBorder,
+          '--accent': theme.accentHex,
+        } as React.CSSProperties
+      }
     >
-      {/* Sleek Single-Row Top HUD Bar */}
-      <header className="maze-topbar">
-        <div className="topbar-left">
-          <div className="brand-badge">
-            <Compass size={16} />
+      {/* Print-Only Newspaper Header (visible when user clicks Print!) */}
+      <div className="print-only-header">
+        <h1>CLASSIC MAZE · PUZZLE #{puzzleNum}</h1>
+        <p>
+          {DIFFICULTIES[difficulty].label} ({stateRef.current.puzzle.cols} ×{' '}
+          {stateRef.current.puzzle.rows}) — Find the path from START to FINISH
+        </p>
+      </div>
+
+      {/* Top Classic Puzzle Header Bar */}
+      <header className="maze-header no-print">
+        <div className="header-left">
+          <div className="logo-mark">
+            <PenTool size={15} />
           </div>
-          <div className="brand-copy">
-            <span className="brand-title">LUMINA MAZE</span>
-            <span className="brand-sub">FLOOR {hud.floor}</span>
+          <div className="logo-text">
+            <span className="logo-title">CLASSIC MAZE</span>
+            <span className="logo-sub">PUZZLE #{puzzleNum}</span>
           </div>
 
-          <div className="pill-group" role="group" aria-label="Game mode">
-            <button
-              type="button"
-              className={mode === 'torchlight' ? 'is-active' : ''}
-              onClick={() => startMaze({ nextMode: 'torchlight', floor: 1, totalScore: 0 })}
-              title="Explore with dynamic torchlight & fog of war"
-            >
-              <Flame size={13} />
-              <span>Torch</span>
-            </button>
-            <button
-              type="button"
-              className={mode === 'classic' ? 'is-active' : ''}
-              onClick={() => startMaze({ nextMode: 'classic', floor: 1, totalScore: 0 })}
-              title="Full maze visible — classic speedrun"
-            >
-              <Compass size={13} />
-              <span>Classic</span>
-            </button>
-            <button
-              type="button"
-              className={mode === 'rush' ? 'is-active' : ''}
-              onClick={() => startMaze({ nextMode: 'rush', floor: 1, totalScore: 0 })}
-              title="Beat the countdown & collect +6s time shards"
-            >
-              <Timer size={13} />
-              <span>Rush</span>
-            </button>
-          </div>
-
-          <div className="pill-group size-pills" role="group" aria-label="Maze size">
-            {SIZE_ORDER.map((id) => (
+          <div className="seg-group" role="group" aria-label="Difficulty">
+            {DIFFICULTY_ORDER.map((id) => (
               <button
                 key={id}
                 type="button"
-                className={sizeId === id ? 'is-active' : ''}
-                onClick={() => startMaze({ nextSize: id, floor: 1, totalScore: 0 })}
+                className={difficulty === id ? 'is-active' : ''}
+                onClick={() => generateNewPuzzle({ nextDiff: id })}
+                title={DIFFICULTIES[id].desc}
               >
-                {MAZE_SIZES[id].label}
+                {DIFFICULTIES[id].label}
+              </button>
+            ))}
+          </div>
+
+          <div className="seg-group shape-group" role="group" aria-label="Maze shape">
+            {SHAPES.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className={shape === s.id ? 'is-active' : ''}
+                onClick={() => generateNewPuzzle({ nextShape: s.id })}
+              >
+                {s.label}
               </button>
             ))}
           </div>
         </div>
 
-        {/* Live Telemetry Chips */}
-        <div className="topbar-stats">
-          <div
-            className={`stat-chip ${hud.exitUnlocked ? 'is-unlocked' : ''}`}
-            title="Collect golden keys to unlock the exit portal"
-          >
-            <KeyRound size={13} />
-            <span>
-              {hud.keysCollected}/{hud.keysTotal}
-            </span>
-          </div>
-
-          <div className="stat-chip chip-gem" title="Bonus Energy Gems">
-            <Gem size={13} />
-            <span>
-              {hud.gemsCollected}/{hud.gemsTotal}
-            </span>
-          </div>
-
-          <div
-            className={`stat-chip chip-time ${mode === 'rush' && hud.timeLeftSec < 12 ? 'is-danger' : ''}`}
-            title={mode === 'rush' ? 'Time remaining' : `Par time: ${formatClock(hud.parTimeSec)}`}
-          >
+        <div className="header-right">
+          <div className="meta-chip" title="Elapsed time">
             <Timer size={13} />
-            <span>{formatClock(mode === 'rush' ? hud.timeLeftSec : hud.elapsedSec)}</span>
+            <span>{formatTime(uiElapsed)}</span>
           </div>
 
-          <div className="stat-chip chip-shields" title="Shield charges against Sentinel Drones">
-            {Array.from({ length: hud.maxShields }).map((_, idx) => (
-              <Shield
-                key={idx}
-                size={13}
-                className={idx < hud.shields ? 'shield-on' : 'shield-off'}
-              />
-            ))}
+          <div className="meta-chip" title="Total puzzles solved">
+            <Trophy size={13} />
+            <span>{records.solvedCount}</span>
           </div>
-        </div>
 
-        {/* Right Controls: Theme Swatches + Utility Actions */}
-        <div className="topbar-right">
-          <div className="theme-swatches" role="group" aria-label="Visual Theme">
+          <div className="paper-swatches" role="group" aria-label="Paper style">
             {THEME_ORDER.map((tid) => (
               <button
                 key={tid}
                 type="button"
-                className={`theme-dot ${themeId === tid ? 'is-active' : ''}`}
-                style={{ backgroundColor: MAZE_THEMES[tid].accentHex }}
-                title={MAZE_THEMES[tid].name}
-                onClick={() => handleSwitchTheme(tid)}
-              />
+                className={`swatch-btn ${themeId === tid ? 'is-active' : ''}`}
+                style={{
+                  backgroundColor: PAPER_THEMES[tid].sheetBg,
+                  borderColor: themeId === tid ? PAPER_THEMES[tid].accentHex : PAPER_THEMES[tid].sheetBorder,
+                }}
+                title={PAPER_THEMES[tid].name}
+                onClick={() => setThemeId(tid)}
+              >
+                <span style={{ backgroundColor: PAPER_THEMES[tid].penColor }} />
+              </button>
             ))}
           </div>
 
           <button
             type="button"
-            className={`icon-btn ${showMinimap ? 'is-on' : ''}`}
-            onClick={() => setShowMinimap((v) => !v)}
-            title="Toggle Minimap (M)"
+            className="tool-icon-btn"
+            onClick={handlePrint}
+            title="Print clean paper maze worksheet"
           >
-            <MapIcon size={15} />
+            <Printer size={15} />
           </button>
+
           <button
             type="button"
-            className="icon-btn"
-            onClick={handleRestartFloor}
-            title="New Maze on Current Floor (R)"
-          >
-            <RefreshCw size={15} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
+            className="tool-icon-btn"
             onClick={handleToggleMute}
-            title={muted ? 'Unmute audio' : 'Mute audio'}
+            title={muted ? 'Unmute' : 'Mute'}
           >
             {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
           </button>
         </div>
       </header>
 
-      {/* Full-Viewport 2D Maze Stage */}
-      <main className="maze-stage" ref={containerRef}>
+      {/* Main Crisp Paper Maze Canvas */}
+      <main className="maze-stage" ref={stageRef}>
         <canvas
           ref={canvasRef}
           className="maze-canvas"
@@ -494,144 +478,113 @@ export default function App() {
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onContextMenu={(e) => e.preventDefault()}
         />
 
-        {/* Floating Objective Hint Pill */}
-        <div className="objective-banner">
-          <span className={`obj-dot ${hud.exitUnlocked ? 'is-open' : ''}`} />
-          {hud.exitUnlocked ? (
-            <span>Portal Unlocked — Reach the glowing cyan exit!</span>
-          ) : (
-            <span>
-              Find {hud.keysTotal - hud.keysCollected} golden{' '}
-              {hud.keysTotal - hud.keysCollected === 1 ? 'key' : 'keys'} to unlock the exit
-            </span>
-          )}
-          {mode === 'torchlight' && (
-            <span className="obj-explored">{hud.exploredPct}% mapped</span>
-          )}
-        </div>
-
-        {/* Bottom-Left Compact Ability & Controls Bar */}
-        <div className="bottom-controls-dock">
-          <button
-            type="button"
-            className={`ability-btn ${hud.dashReadyPct >= 1 ? 'is-ready' : ''}`}
-            onClick={() => {
-              queuedDashRef.current = true;
-            }}
-            title="Phase Dash through danger (Space / Shift)"
-          >
-            <span
-              className="ability-fill"
-              style={{ width: `${Math.round(hud.dashReadyPct * 100)}%` }}
-            />
-            <Zap size={14} />
-            <span>Dash</span>
-            <kbd>Space</kbd>
-          </button>
-
-          <button
-            type="button"
-            className={`ability-btn btn-sonar ${hud.sonarReadyPct >= 1 ? 'is-ready' : ''}`}
-            onClick={() => {
-              queuedSonarRef.current = true;
-            }}
-            title="Emit Sonar Pulse along shortest path to next Key or Exit (H)"
-          >
-            <span
-              className="ability-fill"
-              style={{ width: `${Math.round(hud.sonarReadyPct * 100)}%` }}
-            />
-            <Radar size={14} />
-            <span>Sonar</span>
-            <kbd>H</kbd>
-          </button>
-
-          <div className="controls-hint-chip">
-            <kbd>WASD</kbd>/<kbd>Arrows</kbd> or <strong>Drag</strong> to move
-          </div>
-        </div>
-
-        {/* Victory / Defeat Result Modal */}
-        {hud.status !== 'playing' && (
-          <div className="result-backdrop">
-            <div className="result-card">
-              <div className={`result-badge ${hud.status === 'won' ? 'is-win' : 'is-loss'}`}>
-                {hud.status === 'won' ? <Trophy size={26} /> : <RotateCcw size={26} />}
+        {/* Solved Stamp Modal */}
+        {uiStatus === 'solved' && !dismissedSolveCard && (
+          <div className="solved-overlay no-print">
+            <div className="solved-card">
+              <div className="solved-stamp">
+                <CheckCircle2 size={24} />
+                <span>MAZE SOLVED!</span>
               </div>
 
-              <h2>{hud.status === 'won' ? `Floor ${hud.floor} Cleared!` : 'Labyrinth Claimed You'}</h2>
-              <p className="result-subtitle">
-                {hud.status === 'won'
-                  ? newBestBanner
-                    ? 'New Personal Best Time on this configuration!'
-                    : `${MAZE_SIZES[sizeId].label} ${mode.toUpperCase()} · Total Score ${hud.totalScore.toLocaleString()}`
-                  : mode === 'rush' && hud.timeLeftSec <= 0
-                    ? 'Time ran out before reaching the exit portal.'
-                    : 'Your shields were depleted by patrolling Sentinels.'}
+              <p className="solved-meta">
+                {DIFFICULTIES[difficulty].label} ·{' '}
+                {SHAPES.find((s) => s.id === shape)?.label} Puzzle #{puzzleNum}
+                {isNewBest ? ' · New Best Time!' : ''}
               </p>
 
-              {hud.status === 'won' && (
-                <div className="stars-row" aria-label={`${hud.starsEarned} of 3 stars`}>
-                  {[1, 2, 3].map((n) => (
-                    <Star
-                      key={n}
-                      size={28}
-                      className={n <= hud.starsEarned ? 'star-lit' : 'star-dim'}
-                      fill={n <= hud.starsEarned ? 'currentColor' : 'none'}
-                    />
-                  ))}
+              <div className="solved-stats-grid">
+                <div className="solved-stat">
+                  <span>Time</span>
+                  <strong>{formatTime(uiElapsed)}</strong>
                 </div>
-              )}
-
-              <div className="result-metrics">
-                <div className="metric-box">
-                  <span className="metric-label">Time</span>
-                  <strong>{formatClock(hud.elapsedSec)}</strong>
+                <div className="solved-stat">
+                  <span>Best</span>
+                  <strong>{bestSec !== undefined ? formatTime(bestSec) : '--'}</strong>
                 </div>
-                <div className="metric-box">
-                  <span className="metric-label">Gems</span>
-                  <strong>
-                    {hud.gemsCollected}/{hud.gemsTotal}
-                  </strong>
+                <div className="solved-stat">
+                  <span>Hints</span>
+                  <strong>{uiHintsUsed}</strong>
                 </div>
-                <div className="metric-box">
-                  <span className="metric-label">Best Time</span>
-                  <strong>{bestTimeVal !== undefined ? formatClock(bestTimeVal) : '--'}</strong>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">Score</span>
-                  <strong>{hud.totalScore.toLocaleString()}</strong>
+                <div className="solved-stat">
+                  <span>Solved</span>
+                  <strong>{records.solvedCount}</strong>
                 </div>
               </div>
 
-              <div className="result-actions">
-                {hud.status === 'won' ? (
-                  <button type="button" className="primary-cta" onClick={handleNextFloor}>
-                    <Play size={16} />
-                    <span>Descend to Floor {hud.floor + 1}</span>
-                  </button>
-                ) : (
-                  <button type="button" className="primary-cta" onClick={handleRestartFloor}>
-                    <RefreshCw size={16} />
-                    <span>Retry Floor {hud.floor}</span>
-                  </button>
-                )}
-
+              <div className="solved-actions">
                 <button
                   type="button"
-                  className="secondary-cta"
-                  onClick={() => startMaze({ floor: 1, totalScore: 0 })}
+                  className="btn-primary"
+                  onClick={() => generateNewPuzzle()}
                 >
-                  <Sparkles size={15} />
-                  <span>Fresh Run (Floor 1)</span>
+                  <RefreshCw size={15} />
+                  <span>Next Maze</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setDismissedSolveCard(true)}
+                >
+                  View Completed Paper
                 </button>
               </div>
             </div>
           </div>
         )}
       </main>
+
+      {/* Bottom Compact Pen & Puzzle Toolbar */}
+      <footer className="maze-toolbar no-print">
+        <div className="toolbar-actions">
+          <button type="button" className="tool-btn" onClick={handleBacktrack} title="Undo back to last branch (Z or Right-Click)">
+            <Undo2 size={14} />
+            <span>Undo Branch</span>
+            <kbd>Z</kbd>
+          </button>
+
+          <button type="button" className="tool-btn" onClick={handleClear} title="Erase ink and start over (C)">
+            <Eraser size={14} />
+            <span>Clear</span>
+            <kbd>C</kbd>
+          </button>
+
+          <button type="button" className="tool-btn" onClick={handleHint} title="Show next few steps (H)">
+            <Lightbulb size={14} />
+            <span>Hint</span>
+            <kbd>H</kbd>
+          </button>
+
+          <button
+            type="button"
+            className={`tool-btn ${uiSolutionRevealed ? 'is-toggled' : ''}`}
+            onClick={handleToggleSolution}
+            title="Peek at the newspaper answer key"
+          >
+            {uiSolutionRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
+            <span>{uiSolutionRevealed ? 'Hide Answer' : 'Answer Key'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="tool-btn btn-new-maze"
+            onClick={() => generateNewPuzzle()}
+            title="Generate a brand-new maze (N)"
+          >
+            <RefreshCw size={14} />
+            <span>New Maze</span>
+            <kbd>N</kbd>
+          </button>
+        </div>
+
+        <div className="toolbar-tip">
+          Draw with <strong>Mouse / Touch</strong> (drag back to erase) · or use{' '}
+          <kbd>WASD</kbd>/<kbd>Arrows</kbd>
+        </div>
+      </footer>
     </div>
   );
 }

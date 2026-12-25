@@ -7,7 +7,7 @@ One unified launcher menu to pick and switch between all four games in this work
 1. **BREAKPOINT 3D** (`pool/`) — Walkable 3D Billiards Bar + Classic 2D 8-Ball & 9-Ball with 720 Hz physics, realistic planted stance, Bar Brawls, and spin.
 2. **APEX VS. 2** (`vs-racing/`) — Top-down 2D arcade drift racer with Mouse Joystick (Auto-Gas / Click-Gas) & Keyboard steering across 4 circuits.
 3. **LexiGrid** (`word-search/`) — Modern swipe-and-drag word search puzzle with multiple categories, themes, hints, and best-time tracking.
-4. **LUMINA MAZE** (`maze/`) — Dynamic 2D torchlit labyrinth adventure with fog of war, Phase Dash, Sonar hints, warp portals, and laser-scanning Sentinel drones.
+4. **CLASSIC MAZE** (`maze/`) — Classic newspaper & school-worksheet 2D pen-and-paper mazes with 4 shapes (Classic, Circle, Diamond, Cross), smooth pen drawing, hints, answer key, and printable sheets.
 
 ## Quick Start
 ```bash

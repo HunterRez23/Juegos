@@ -16,7 +16,7 @@ const GAMES = {
   },
   maze: {
     id: 'maze',
-    title: 'LUMINA MAZE — 2D Labyrinth',
+    title: 'CLASSIC MAZE — Paper & Pen Puzzle',
     url: './games/maze/',
   },
 };
