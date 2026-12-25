@@ -1,50 +1,39 @@
-import { MazeDifficultyId, MazeShapeId } from './types';
+import { MazeDifficultyId } from './types';
 
 export interface ClassicMazeRecords {
   solvedCount: number;
-  streak: number;
-  bestTimes: Record<string, number>; // `${difficulty}:${shape}` -> seconds
+  bestTimes: Record<string, number>;
 }
 
-const STORAGE_KEY = 'classic_paper_maze_records_v1';
-
-const DEFAULT_RECORDS: ClassicMazeRecords = {
-  solvedCount: 0,
-  streak: 0,
-  bestTimes: {},
-};
+const STORAGE_KEY = 'bw_classic_maze_records_v1';
 
 export function loadClassicRecords(): ClassicMazeRecords {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_RECORDS, bestTimes: {} };
+    if (!raw) return { solvedCount: 0, bestTimes: {} };
     const p = JSON.parse(raw) as Partial<ClassicMazeRecords>;
     return {
       solvedCount: typeof p.solvedCount === 'number' ? p.solvedCount : 0,
-      streak: typeof p.streak === 'number' ? p.streak : 0,
       bestTimes: p.bestTimes && typeof p.bestTimes === 'object' ? p.bestTimes : {},
     };
   } catch {
-    return { ...DEFAULT_RECORDS, bestTimes: {} };
+    return { solvedCount: 0, bestTimes: {} };
   }
 }
 
 export function recordClassicSolve(opts: {
   difficulty: MazeDifficultyId;
-  shape: MazeShapeId;
   elapsedSec: number;
   assisted: boolean;
 }): { records: ClassicMazeRecords; isNewBest: boolean } {
   const rec = loadClassicRecords();
   rec.solvedCount += 1;
-  rec.streak = opts.assisted ? 0 : rec.streak + 1;
 
-  const key = `${opts.difficulty}:${opts.shape}`;
   let isNewBest = false;
   if (!opts.assisted) {
-    const prev = rec.bestTimes[key];
+    const prev = rec.bestTimes[opts.difficulty];
     if (prev === undefined || opts.elapsedSec < prev) {
-      rec.bestTimes[key] = Number(opts.elapsedSec.toFixed(1));
+      rec.bestTimes[opts.difficulty] = Number(opts.elapsedSec.toFixed(1));
       isNewBest = true;
     }
   }
@@ -52,7 +41,7 @@ export function recordClassicSolve(opts: {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(rec));
   } catch {
-    // Ignore storage errors
+    // Ignore storage quota errors
   }
   return { records: rec, isNewBest };
 }

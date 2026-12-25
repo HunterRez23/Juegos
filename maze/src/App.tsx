@@ -1,15 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2,
+  Check,
   Eraser,
   Eye,
   EyeOff,
   Lightbulb,
-  PenTool,
   Printer,
   RefreshCw,
-  Timer,
-  Trophy,
   Undo2,
   Volume2,
   VolumeX,
@@ -26,8 +23,8 @@ import {
 } from './game/engine';
 import { canvasPointToCell, MazeBoardMetrics, renderClassicMaze } from './game/renderer';
 import { ClassicMazeRecords, loadClassicRecords, recordClassicSolve } from './game/storage';
-import { DIFFICULTIES, DIFFICULTY_ORDER, PAPER_THEMES, SHAPES, THEME_ORDER } from './game/themes';
-import { ClassicMazeState, MazeDifficultyId, MazeShapeId, PaperThemeId } from './game/types';
+import { DIFFICULTIES, DIFFICULTY_ORDER, PEN_COLORS, PEN_ORDER } from './game/themes';
+import { ClassicMazeState, MazeDifficultyId, PenColorId } from './game/types';
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -38,15 +35,13 @@ function formatTime(sec: number): string {
 
 export default function App() {
   const [difficulty, setDifficulty] = useState<MazeDifficultyId>('medium');
-  const [shape, setShape] = useState<MazeShapeId>('rectangle');
-  const [themeId, setThemeId] = useState<PaperThemeId>('newspaper');
+  const [penColorId, setPenColorId] = useState<PenColorId>('red');
   const [muted, setMuted] = useState(false);
   const [records, setRecords] = useState<ClassicMazeRecords>(() => loadClassicRecords());
   const [puzzleNum, setPuzzleNum] = useState(1);
 
   const [uiStatus, setUiStatus] = useState<'ready' | 'playing' | 'solved'>('ready');
   const [uiElapsed, setUiElapsed] = useState(0);
-  const [uiHintsUsed, setUiHintsUsed] = useState(0);
   const [uiSolutionRevealed, setUiSolutionRevealed] = useState(false);
   const [isNewBest, setIsNewBest] = useState(false);
   const [dismissedSolveCard, setDismissedSolveCard] = useState(false);
@@ -54,11 +49,11 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const metricsRef = useRef<MazeBoardMetrics | null>(null);
-  const themeIdRef = useRef<PaperThemeId>(themeId);
-  themeIdRef.current = themeId;
+  const penColorRef = useRef<PenColorId>(penColorId);
+  penColorRef.current = penColorId;
 
   const stateRef = useRef<ClassicMazeState>(
-    createClassicMazeState({ difficulty: 'medium', shape: 'rectangle', puzzleNumber: 1 }),
+    createClassicMazeState({ difficulty: 'medium', puzzleNumber: 1 }),
   );
   const smoothTipRef = useRef<{ x: number; y: number }>({
     x: stateRef.current.puzzle.start.c + 0.5,
@@ -70,7 +65,7 @@ export default function App() {
   const keysHeldRef = useRef<Set<string>>(new Set());
   const keyStepTimerRef = useRef(0);
 
-  const handleSolveResult = useCallback((res: PenStepResult) => {
+  const handleStepResult = useCallback((res: PenStepResult) => {
     const st = stateRef.current;
     if (res === 'advanced') {
       mazeAudio.playPenStep(false);
@@ -85,7 +80,6 @@ export default function App() {
       setDismissedSolveCard(false);
       const saved = recordClassicSolve({
         difficulty: st.puzzle.difficulty,
-        shape: st.puzzle.shape,
         elapsedSec: st.elapsedSec,
         assisted: st.solutionRevealed,
       });
@@ -95,24 +89,20 @@ export default function App() {
   }, []);
 
   const generateNewPuzzle = useCallback(
-    (opts?: { nextDiff?: MazeDifficultyId; nextShape?: MazeShapeId }) => {
-      const d = opts?.nextDiff ?? difficulty;
-      const sh = opts?.nextShape ?? shape;
+    (nextDiff?: MazeDifficultyId) => {
+      const d = nextDiff ?? difficulty;
       const nextNum = puzzleNum + 1;
 
       setDifficulty(d);
-      setShape(sh);
       setPuzzleNum(nextNum);
       setUiStatus('ready');
       setUiElapsed(0);
-      setUiHintsUsed(0);
       setUiSolutionRevealed(false);
       setIsNewBest(false);
       setDismissedSolveCard(false);
 
       const fresh = createClassicMazeState({
         difficulty: d,
-        shape: sh,
         puzzleNumber: nextNum,
       });
       stateRef.current = fresh;
@@ -121,13 +111,12 @@ export default function App() {
         y: fresh.puzzle.start.r + 0.5,
       };
     },
-    [difficulty, shape, puzzleNum],
+    [difficulty, puzzleNum],
   );
 
   const handleHint = useCallback(() => {
     if (requestHint(stateRef.current)) {
       mazeAudio.playHint();
-      setUiHintsUsed(stateRef.current.hintsUsed);
     }
   }, []);
 
@@ -160,13 +149,9 @@ export default function App() {
     });
   }, []);
 
-  const handlePrint = useCallback(() => {
-    window.print();
-  }, []);
-
-  // Keyboard navigation (WASD / Arrow keys + Z Undo + H Hint + C Clear + N New)
+  // Keyboard navigation (Arrow Keys / WASD + Z Undo + C Clear + H Hint + N New)
   useEffect(() => {
-    const getDirFromCode = (code: string): [-1 | 0 | 1, -1 | 0 | 1] | null => {
+    const getDir = (code: string): [-1 | 0 | 1, -1 | 0 | 1] | null => {
       if (code === 'ArrowUp' || code === 'KeyW') return [-1, 0];
       if (code === 'ArrowDown' || code === 'KeyS') return [1, 0];
       if (code === 'ArrowLeft' || code === 'KeyA') return [0, -1];
@@ -175,14 +160,13 @@ export default function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const dir = getDirFromCode(e.code);
+      const dir = getDir(e.code);
       if (dir) {
         e.preventDefault();
         if (!keysHeldRef.current.has(e.code)) {
           keysHeldRef.current.add(e.code);
-          keyStepTimerRef.current = 0.14; // Brief initial hold delay before smooth repeat
-          const res = stepPenCardinal(stateRef.current, dir[0], dir[1]);
-          handleSolveResult(res);
+          keyStepTimerRef.current = 0.14;
+          handleStepResult(stepPenCardinal(stateRef.current, dir[0], dir[1]));
         }
         return;
       }
@@ -220,9 +204,9 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [generateNewPuzzle, handleBacktrack, handleClear, handleHint, handleSolveResult]);
+  }, [generateNewPuzzle, handleBacktrack, handleClear, handleHint, handleStepResult]);
 
-  // Smooth 60 FPS Render & Key-Hold Loop
+  // 60 FPS Crisp Full-Map Canvas Loop
   useEffect(() => {
     const canvas = canvasRef.current;
     const stage = stageRef.current;
@@ -262,7 +246,6 @@ export default function App() {
         }
       }
 
-      // Smooth keyboard held-direction stepping
       if (st.status !== 'solved' && keysHeldRef.current.size > 0) {
         keyStepTimerRef.current -= dt;
         if (keyStepTimerRef.current <= 0) {
@@ -276,29 +259,23 @@ export default function App() {
           else if (keys.has('ArrowRight') || keys.has('KeyD')) dc = 1;
 
           if (dr !== 0 || dc !== 0) {
-            const res = stepPenCardinal(st, dr, dc);
-            handleSolveResult(res);
+            handleStepResult(stepPenCardinal(st, dr, dc));
           }
         }
       }
 
-      // Smoothly interpolate pen tip dot toward head cell center
       const head = st.path[st.path.length - 1];
-      const targetX = head.c + 0.5;
-      const targetY = head.r + 0.5;
-      const lerp = 1 - Math.exp(-26 * dt);
-      smoothTipRef.current.x += (targetX - smoothTipRef.current.x) * lerp;
-      smoothTipRef.current.y += (targetY - smoothTipRef.current.y) * lerp;
+      const lerp = 1 - Math.exp(-28 * dt);
+      smoothTipRef.current.x += (head.c + 0.5 - smoothTipRef.current.x) * lerp;
+      smoothTipRef.current.y += (head.r + 0.5 - smoothTipRef.current.y) * lerp;
 
       metricsRef.current = renderClassicMaze({
         ctx,
         width: cssW,
         height: cssH,
         state: st,
-        themeId: themeIdRef.current,
-        timeSec: now / 1000,
+        penColorId: penColorRef.current,
         smoothTip: smoothTipRef.current,
-        isDrawing: isDrawingRef.current,
       });
     };
 
@@ -307,9 +284,8 @@ export default function App() {
       cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [handleSolveResult]);
+  }, [handleStepResult]);
 
-  // Pen Drawing Mouse & Touch Handlers!
   const applyPointerAt = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
     const metrics = metricsRef.current;
@@ -323,8 +299,7 @@ export default function App() {
       stateRef.current.puzzle.rows,
     );
     if (!cell) return;
-    const res = movePenTowardCell(stateRef.current, cell);
-    handleSolveResult(res);
+    handleStepResult(movePenTowardCell(stateRef.current, cell));
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -354,126 +329,89 @@ export default function App() {
     }
   };
 
-  const theme = PAPER_THEMES[themeId];
-  const bestTimeKey = `${difficulty}:${shape}`;
-  const bestSec = records.bestTimes[bestTimeKey];
+  const bestSec = records.bestTimes[difficulty];
 
   return (
-    <div
-      className={`paper-shell ${theme.isDark ? 'is-dark' : ''}`}
-      style={
-        {
-          '--page-bg': theme.pageBg,
-          '--sheet-bg': theme.sheetBg,
-          '--ink-text': theme.inkText,
-          '--muted-text': theme.mutedText,
-          '--border-col': theme.sheetBorder,
-          '--accent': theme.accentHex,
-        } as React.CSSProperties
-      }
-    >
-      {/* Print-Only Newspaper Header (visible when user clicks Print!) */}
+    <div className="bw-shell">
+      {/* Clean Printable Header */}
       <div className="print-only-header">
-        <h1>CLASSIC MAZE · PUZZLE #{puzzleNum}</h1>
-        <p>
-          {DIFFICULTIES[difficulty].label} ({stateRef.current.puzzle.cols} ×{' '}
-          {stateRef.current.puzzle.rows}) — Find the path from START to FINISH
-        </p>
+        <h1>MAZE #{puzzleNum}</h1>
+        <p>Find the path from START to FINISH.</p>
       </div>
 
-      {/* Top Classic Puzzle Header Bar */}
-      <header className="maze-header no-print">
-        <div className="header-left">
-          <div className="logo-mark">
-            <PenTool size={15} />
-          </div>
-          <div className="logo-text">
-            <span className="logo-title">CLASSIC MAZE</span>
-            <span className="logo-sub">PUZZLE #{puzzleNum}</span>
-          </div>
+      {/* Pure Crisp Black & White Top Bar */}
+      <header className="bw-topbar no-print">
+        <div className="bw-group">
+          <strong className="bw-title">MAZE</strong>
+          <span className="bw-num">#{puzzleNum}</span>
 
-          <div className="seg-group" role="group" aria-label="Difficulty">
+          <div className="bw-tabs" role="group" aria-label="Difficulty">
             {DIFFICULTY_ORDER.map((id) => (
               <button
                 key={id}
                 type="button"
                 className={difficulty === id ? 'is-active' : ''}
-                onClick={() => generateNewPuzzle({ nextDiff: id })}
-                title={DIFFICULTIES[id].desc}
+                onClick={() => generateNewPuzzle(id)}
               >
                 {DIFFICULTIES[id].label}
               </button>
             ))}
           </div>
-
-          <div className="seg-group shape-group" role="group" aria-label="Maze shape">
-            {SHAPES.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className={shape === s.id ? 'is-active' : ''}
-                onClick={() => generateNewPuzzle({ nextShape: s.id })}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
         </div>
 
-        <div className="header-right">
-          <div className="meta-chip" title="Elapsed time">
-            <Timer size={13} />
-            <span>{formatTime(uiElapsed)}</span>
-          </div>
+        <div className="bw-group">
+          <span className="bw-clock" title="Time">
+            {formatTime(uiElapsed)}
+          </span>
 
-          <div className="meta-chip" title="Total puzzles solved">
-            <Trophy size={13} />
-            <span>{records.solvedCount}</span>
-          </div>
-
-          <div className="paper-swatches" role="group" aria-label="Paper style">
-            {THEME_ORDER.map((tid) => (
+          <div className="bw-pens" role="group" aria-label="Pen color">
+            {PEN_ORDER.map((pid) => (
               <button
-                key={tid}
+                key={pid}
                 type="button"
-                className={`swatch-btn ${themeId === tid ? 'is-active' : ''}`}
-                style={{
-                  backgroundColor: PAPER_THEMES[tid].sheetBg,
-                  borderColor: themeId === tid ? PAPER_THEMES[tid].accentHex : PAPER_THEMES[tid].sheetBorder,
-                }}
-                title={PAPER_THEMES[tid].name}
-                onClick={() => setThemeId(tid)}
-              >
-                <span style={{ backgroundColor: PAPER_THEMES[tid].penColor }} />
-              </button>
+                className={`pen-dot ${penColorId === pid ? 'is-active' : ''}`}
+                style={{ backgroundColor: PEN_COLORS[pid].hex }}
+                title={PEN_COLORS[pid].label}
+                onClick={() => setPenColorId(pid)}
+              />
             ))}
           </div>
 
           <button
             type="button"
-            className="tool-icon-btn"
-            onClick={handlePrint}
-            title="Print clean paper maze worksheet"
+            className="bw-icon-btn"
+            onClick={() => window.print()}
+            title="Print black & white maze worksheet"
           >
             <Printer size={15} />
           </button>
 
           <button
             type="button"
-            className="tool-icon-btn"
+            className="bw-icon-btn"
             onClick={handleToggleMute}
             title={muted ? 'Unmute' : 'Mute'}
           >
             {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
           </button>
+
+          <button
+            type="button"
+            className="bw-btn bw-btn-dark"
+            onClick={() => generateNewPuzzle()}
+            title="New Maze (N)"
+          >
+            <RefreshCw size={13} />
+            <span>New Maze</span>
+          </button>
         </div>
       </header>
 
-      {/* Main Crisp Paper Maze Canvas */}
-      <main className="maze-stage" ref={stageRef}>
+      {/* Full-Viewport Pure White Paper & Crisp Black Walls Maze */}
+      <main className="bw-stage" ref={stageRef}>
         <canvas
           ref={canvasRef}
-          className="maze-canvas"
+          className="bw-canvas"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -481,44 +419,37 @@ export default function App() {
           onContextMenu={(e) => e.preventDefault()}
         />
 
-        {/* Solved Stamp Modal */}
         {uiStatus === 'solved' && !dismissedSolveCard && (
-          <div className="solved-overlay no-print">
-            <div className="solved-card">
-              <div className="solved-stamp">
-                <CheckCircle2 size={24} />
-                <span>MAZE SOLVED!</span>
+          <div className="bw-modal-backdrop no-print">
+            <div className="bw-modal">
+              <div className="bw-solved-badge">
+                <Check size={18} />
+                <span>MAZE SOLVED</span>
               </div>
-
-              <p className="solved-meta">
-                {DIFFICULTIES[difficulty].label} ·{' '}
-                {SHAPES.find((s) => s.id === shape)?.label} Puzzle #{puzzleNum}
+              <p className="bw-modal-sub">
+                {DIFFICULTIES[difficulty].label} Maze #{puzzleNum}
                 {isNewBest ? ' · New Best Time!' : ''}
               </p>
 
-              <div className="solved-stats-grid">
-                <div className="solved-stat">
+              <div className="bw-modal-stats">
+                <div>
                   <span>Time</span>
                   <strong>{formatTime(uiElapsed)}</strong>
                 </div>
-                <div className="solved-stat">
+                <div>
                   <span>Best</span>
                   <strong>{bestSec !== undefined ? formatTime(bestSec) : '--'}</strong>
                 </div>
-                <div className="solved-stat">
-                  <span>Hints</span>
-                  <strong>{uiHintsUsed}</strong>
-                </div>
-                <div className="solved-stat">
+                <div>
                   <span>Solved</span>
                   <strong>{records.solvedCount}</strong>
                 </div>
               </div>
 
-              <div className="solved-actions">
+              <div className="bw-modal-actions">
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="bw-btn bw-btn-dark bw-btn-lg"
                   onClick={() => generateNewPuzzle()}
                 >
                   <RefreshCw size={15} />
@@ -526,10 +457,10 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="bw-btn bw-btn-lg"
                   onClick={() => setDismissedSolveCard(true)}
                 >
-                  View Completed Paper
+                  View Maze
                 </button>
               </div>
             </div>
@@ -537,53 +468,34 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Compact Pen & Puzzle Toolbar */}
-      <footer className="maze-toolbar no-print">
-        <div className="toolbar-actions">
-          <button type="button" className="tool-btn" onClick={handleBacktrack} title="Undo back to last branch (Z or Right-Click)">
+      {/* Minimal Bottom Controls Bar */}
+      <footer className="bw-footer no-print">
+        <div className="bw-group">
+          <button type="button" className="bw-btn" onClick={handleBacktrack} title="Undo back to last fork (Z)">
             <Undo2 size={14} />
-            <span>Undo Branch</span>
-            <kbd>Z</kbd>
+            <span>Undo</span>
           </button>
-
-          <button type="button" className="tool-btn" onClick={handleClear} title="Erase ink and start over (C)">
+          <button type="button" className="bw-btn" onClick={handleClear} title="Erase drawn path (C)">
             <Eraser size={14} />
             <span>Clear</span>
-            <kbd>C</kbd>
           </button>
-
-          <button type="button" className="tool-btn" onClick={handleHint} title="Show next few steps (H)">
+          <button type="button" className="bw-btn" onClick={handleHint} title="Show next few steps (H)">
             <Lightbulb size={14} />
             <span>Hint</span>
-            <kbd>H</kbd>
           </button>
-
           <button
             type="button"
-            className={`tool-btn ${uiSolutionRevealed ? 'is-toggled' : ''}`}
+            className={`bw-btn ${uiSolutionRevealed ? 'is-toggled' : ''}`}
             onClick={handleToggleSolution}
-            title="Peek at the newspaper answer key"
           >
             {uiSolutionRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
-            <span>{uiSolutionRevealed ? 'Hide Answer' : 'Answer Key'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="tool-btn btn-new-maze"
-            onClick={() => generateNewPuzzle()}
-            title="Generate a brand-new maze (N)"
-          >
-            <RefreshCw size={14} />
-            <span>New Maze</span>
-            <kbd>N</kbd>
+            <span>{uiSolutionRevealed ? 'Hide Solution' : 'Solution'}</span>
           </button>
         </div>
 
-        <div className="toolbar-tip">
-          Draw with <strong>Mouse / Touch</strong> (drag back to erase) · or use{' '}
-          <kbd>WASD</kbd>/<kbd>Arrows</kbd>
-        </div>
+        <span className="bw-tip">
+          Click &amp; drag to draw (drag backward to erase) · or Arrow Keys / WASD
+        </span>
       </footer>
     </div>
   );
