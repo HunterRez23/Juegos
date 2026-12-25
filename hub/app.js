@@ -16,8 +16,8 @@ const GAMES = {
   },
   maze: {
     id: 'maze',
-    title: 'CLASSIC MAZE — Original Black & White Maze',
-    url: './games/maze/?v=4',
+    title: 'CLASSIC MAZE — Modern Paper Maze',
+    url: './games/maze/?v=5',
   },
 };
 

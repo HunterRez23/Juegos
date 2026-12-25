@@ -1,12 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Check,
+  CheckCircle2,
+  Compass,
   Eraser,
   Eye,
   EyeOff,
   Lightbulb,
+  Moon,
   Printer,
   RefreshCw,
+  Sun,
+  Timer,
+  Trophy,
   Undo2,
   Volume2,
   VolumeX,
@@ -35,7 +40,8 @@ function formatTime(sec: number): string {
 
 export default function App() {
   const [difficulty, setDifficulty] = useState<MazeDifficultyId>('medium');
-  const [penColorId, setPenColorId] = useState<PenColorId>('red');
+  const [penColorId, setPenColorId] = useState<PenColorId>('blue');
+  const [darkMode, setDarkMode] = useState(false);
   const [muted, setMuted] = useState(false);
   const [records, setRecords] = useState<ClassicMazeRecords>(() => loadClassicRecords());
   const [puzzleNum, setPuzzleNum] = useState(1);
@@ -51,6 +57,8 @@ export default function App() {
   const metricsRef = useRef<MazeBoardMetrics | null>(null);
   const penColorRef = useRef<PenColorId>(penColorId);
   penColorRef.current = penColorId;
+  const darkModeRef = useRef<boolean>(darkMode);
+  darkModeRef.current = darkMode;
 
   const stateRef = useRef<ClassicMazeState>(
     createClassicMazeState({ difficulty: 'medium', puzzleNumber: 1 }),
@@ -275,6 +283,7 @@ export default function App() {
         height: cssH,
         state: st,
         penColorId: penColorRef.current,
+        darkMode: darkModeRef.current,
         smoothTip: smoothTipRef.current,
       });
     };
@@ -330,22 +339,33 @@ export default function App() {
   };
 
   const bestSec = records.bestTimes[difficulty];
+  const activePen = PEN_COLORS[penColorId];
 
   return (
-    <div className="bw-shell">
-      {/* Clean Printable Header */}
+    <div
+      className={`maze-shell ${darkMode ? 'is-dark' : ''}`}
+      style={{ '--pen-accent': activePen.hex } as React.CSSProperties}
+    >
+      {/* Clean Printable Worksheet Header */}
       <div className="print-only-header">
-        <h1>MAZE #{puzzleNum}</h1>
+        <h1>CLASSIC MAZE #{puzzleNum}</h1>
         <p>Find the path from START to FINISH.</p>
       </div>
 
-      {/* Pure Crisp Black & White Top Bar */}
-      <header className="bw-topbar no-print">
-        <div className="bw-group">
-          <strong className="bw-title">MAZE</strong>
-          <span className="bw-num">#{puzzleNum}</span>
+      {/* Modern Crisp Top Bar */}
+      <header className="maze-topbar no-print">
+        <div className="bar-group">
+          <div className="brand-chip">
+            <div className="brand-icon">
+              <Compass size={15} />
+            </div>
+            <div className="brand-labels">
+              <strong className="brand-title">MAZE</strong>
+              <span className="brand-num">PUZZLE #{puzzleNum}</span>
+            </div>
+          </div>
 
-          <div className="bw-tabs" role="group" aria-label="Difficulty">
+          <div className="seg-tabs" role="group" aria-label="Difficulty">
             {DIFFICULTY_ORDER.map((id) => (
               <button
                 key={id}
@@ -359,19 +379,25 @@ export default function App() {
           </div>
         </div>
 
-        <div className="bw-group">
-          <span className="bw-clock" title="Time">
-            {formatTime(uiElapsed)}
-          </span>
+        <div className="bar-group">
+          <div className="stat-pill" title="Elapsed Time">
+            <Timer size={13} />
+            <span>{formatTime(uiElapsed)}</span>
+          </div>
 
-          <div className="bw-pens" role="group" aria-label="Pen color">
+          <div className="stat-pill pill-trophy" title="Puzzles Solved">
+            <Trophy size={13} />
+            <span>{records.solvedCount}</span>
+          </div>
+
+          <div className="pen-picker" role="group" aria-label="Ink color">
             {PEN_ORDER.map((pid) => (
               <button
                 key={pid}
                 type="button"
-                className={`pen-dot ${penColorId === pid ? 'is-active' : ''}`}
+                className={`pen-swatch ${penColorId === pid ? 'is-active' : ''}`}
                 style={{ backgroundColor: PEN_COLORS[pid].hex }}
-                title={PEN_COLORS[pid].label}
+                title={`${PEN_COLORS[pid].label} Ink`}
                 onClick={() => setPenColorId(pid)}
               />
             ))}
@@ -379,16 +405,25 @@ export default function App() {
 
           <button
             type="button"
-            className="bw-icon-btn"
+            className="icon-pill"
+            onClick={() => setDarkMode((d) => !d)}
+            title={darkMode ? 'Switch to Light Paper' : 'Switch to Dark Mode'}
+          >
+            {darkMode ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+
+          <button
+            type="button"
+            className="icon-pill"
             onClick={() => window.print()}
-            title="Print black & white maze worksheet"
+            title="Print clean maze worksheet"
           >
             <Printer size={15} />
           </button>
 
           <button
             type="button"
-            className="bw-icon-btn"
+            className="icon-pill"
             onClick={handleToggleMute}
             title={muted ? 'Unmute' : 'Mute'}
           >
@@ -397,9 +432,9 @@ export default function App() {
 
           <button
             type="button"
-            className="bw-btn bw-btn-dark"
+            className="action-btn btn-accent"
             onClick={() => generateNewPuzzle()}
-            title="New Maze (N)"
+            title="Generate New Maze (N)"
           >
             <RefreshCw size={13} />
             <span>New Maze</span>
@@ -407,11 +442,11 @@ export default function App() {
         </div>
       </header>
 
-      {/* Full-Viewport Pure White Paper & Crisp Black Walls Maze */}
-      <main className="bw-stage" ref={stageRef}>
+      {/* Full-Viewport Classic Full-Map Maze Stage */}
+      <main className="maze-stage" ref={stageRef}>
         <canvas
           ref={canvasRef}
-          className="bw-canvas"
+          className="maze-canvas"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -420,36 +455,36 @@ export default function App() {
         />
 
         {uiStatus === 'solved' && !dismissedSolveCard && (
-          <div className="bw-modal-backdrop no-print">
-            <div className="bw-modal">
-              <div className="bw-solved-badge">
-                <Check size={18} />
-                <span>MAZE SOLVED</span>
+          <div className="modal-backdrop no-print">
+            <div className="solved-modal">
+              <div className="solved-icon-ring">
+                <CheckCircle2 size={28} />
               </div>
-              <p className="bw-modal-sub">
-                {DIFFICULTIES[difficulty].label} Maze #{puzzleNum}
+              <h2>Maze Solved!</h2>
+              <p className="solved-sub">
+                {DIFFICULTIES[difficulty].label} Puzzle #{puzzleNum}
                 {isNewBest ? ' · New Best Time!' : ''}
               </p>
 
-              <div className="bw-modal-stats">
-                <div>
+              <div className="solved-grid">
+                <div className="solved-tile">
                   <span>Time</span>
                   <strong>{formatTime(uiElapsed)}</strong>
                 </div>
-                <div>
+                <div className="solved-tile">
                   <span>Best</span>
                   <strong>{bestSec !== undefined ? formatTime(bestSec) : '--'}</strong>
                 </div>
-                <div>
+                <div className="solved-tile">
                   <span>Solved</span>
                   <strong>{records.solvedCount}</strong>
                 </div>
               </div>
 
-              <div className="bw-modal-actions">
+              <div className="solved-actions">
                 <button
                   type="button"
-                  className="bw-btn bw-btn-dark bw-btn-lg"
+                  className="action-btn btn-accent btn-full"
                   onClick={() => generateNewPuzzle()}
                 >
                   <RefreshCw size={15} />
@@ -457,10 +492,10 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  className="bw-btn bw-btn-lg"
+                  className="action-btn btn-full"
                   onClick={() => setDismissedSolveCard(true)}
                 >
-                  View Maze
+                  View Completed Maze
                 </button>
               </div>
             </div>
@@ -468,24 +503,45 @@ export default function App() {
         )}
       </main>
 
-      {/* Minimal Bottom Controls Bar */}
-      <footer className="bw-footer no-print">
-        <div className="bw-group">
-          <button type="button" className="bw-btn" onClick={handleBacktrack} title="Undo back to last fork (Z)">
-            <Undo2 size={14} />
-            <span>Undo</span>
-          </button>
-          <button type="button" className="bw-btn" onClick={handleClear} title="Erase drawn path (C)">
-            <Eraser size={14} />
-            <span>Clear</span>
-          </button>
-          <button type="button" className="bw-btn" onClick={handleHint} title="Show next few steps (H)">
-            <Lightbulb size={14} />
-            <span>Hint</span>
-          </button>
+      {/* Sleek Bottom Toolbar */}
+      <footer className="maze-footer no-print">
+        <div className="bar-group">
           <button
             type="button"
-            className={`bw-btn ${uiSolutionRevealed ? 'is-toggled' : ''}`}
+            className="action-btn"
+            onClick={handleBacktrack}
+            title="Undo back to last branch (Z or Right-Click)"
+          >
+            <Undo2 size={14} />
+            <span>Undo</span>
+            <kbd>Z</kbd>
+          </button>
+
+          <button
+            type="button"
+            className="action-btn"
+            onClick={handleClear}
+            title="Clear drawn path (C)"
+          >
+            <Eraser size={14} />
+            <span>Clear</span>
+            <kbd>C</kbd>
+          </button>
+
+          <button
+            type="button"
+            className="action-btn btn-hint"
+            onClick={handleHint}
+            title="Show next few steps (H)"
+          >
+            <Lightbulb size={14} />
+            <span>Hint</span>
+            <kbd>H</kbd>
+          </button>
+
+          <button
+            type="button"
+            className={`action-btn ${uiSolutionRevealed ? 'is-solution-on' : ''}`}
             onClick={handleToggleSolution}
           >
             {uiSolutionRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -493,8 +549,8 @@ export default function App() {
           </button>
         </div>
 
-        <span className="bw-tip">
-          Click &amp; drag to draw (drag backward to erase) · or Arrow Keys / WASD
+        <span className="footer-tip">
+          Click &amp; drag to draw (drag back to erase) · or use <kbd>WASD</kbd>/<kbd>Arrows</kbd>
         </span>
       </footer>
     </div>

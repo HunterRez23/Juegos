@@ -1,5 +1,5 @@
 export type MazeDifficultyId = 'easy' | 'medium' | 'hard' | 'giant';
-export type PenColorId = 'pencil' | 'red' | 'blue';
+export type PenColorId = 'blue' | 'red' | 'emerald' | 'pencil';
 
 export const WALL_N = 1;
 export const WALL_E = 2;

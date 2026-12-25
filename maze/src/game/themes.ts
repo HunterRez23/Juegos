@@ -9,10 +9,14 @@ export const DIFFICULTIES: Record<MazeDifficultyId, DifficultyConfig> = {
 
 export const DIFFICULTY_ORDER: MazeDifficultyId[] = ['easy', 'medium', 'hard', 'giant'];
 
-export const PEN_COLORS: Record<PenColorId, { id: PenColorId; label: string; hex: string }> = {
-  pencil: { id: 'pencil', label: 'Pencil', hex: '#52525b' },
-  red: { id: 'red', label: 'Red Pen', hex: '#dc2626' },
-  blue: { id: 'blue', label: 'Blue Pen', hex: '#2563eb' },
+export const PEN_COLORS: Record<
+  PenColorId,
+  { id: PenColorId; label: string; hex: string; softRgba: string }
+> = {
+  blue: { id: 'blue', label: 'Ocean Blue', hex: '#2563eb', softRgba: 'rgba(37, 99, 235, 0.16)' },
+  red: { id: 'red', label: 'Coral Red', hex: '#e11d48', softRgba: 'rgba(225, 29, 72, 0.16)' },
+  emerald: { id: 'emerald', label: 'Emerald', hex: '#059669', softRgba: 'rgba(5, 150, 105, 0.16)' },
+  pencil: { id: 'pencil', label: 'Graphite', hex: '#475569', softRgba: 'rgba(71, 85, 105, 0.16)' },
 };
 
-export const PEN_ORDER: PenColorId[] = ['pencil', 'red', 'blue'];
+export const PEN_ORDER: PenColorId[] = ['blue', 'red', 'emerald', 'pencil'];
