@@ -17,7 +17,7 @@ const GAMES = {
   maze: {
     id: 'maze',
     title: 'CLASSIC MAZE — Original Black & White Maze',
-    url: './games/maze/?v=3',
+    url: './games/maze/?v=4',
   },
 };
 

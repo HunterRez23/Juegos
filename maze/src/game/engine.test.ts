@@ -6,6 +6,7 @@ import {
   createClassicMazeState,
   movePenTowardCell,
   requestHint,
+  stepPenCardinal,
 } from './engine';
 import { findShortestPath, generateClassicMaze, getOpenNeighbors } from './mazeGenerator';
 import { MazeDifficultyId } from './types';
@@ -101,5 +102,36 @@ describe('Classic Black & White Maze Generator & Pen Engine', () => {
     expect(backtrackToLastJunction(state)).toBe(true);
     expect(state.path.length).toBeLessThan(before);
     expect(state.path.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('never loses progress or backtracks when clicking or pressing toward a wall separating an earlier trail cell', () => {
+    const state = createClassicMazeState({
+      difficulty: 'medium',
+      puzzleNumber: 5,
+      seed: 1337,
+    });
+    const sol = state.puzzle.solution;
+    // Trace along the solution until we reach a cell adjacent to an earlier trail cell across a wall
+    let testedWallPair = false;
+    for (let i = 1; i < sol.length - 1; i += 1) {
+      movePenTowardCell(state, sol[i]);
+      const head = state.path[state.path.length - 1];
+      for (let j = 0; j < state.path.length - 2; j += 1) {
+        const earlier = state.path[j];
+        const dr = earlier.r - head.r;
+        const dc = earlier.c - head.c;
+        if (Math.abs(dr) + Math.abs(dc) === 1 && !canStepBetween(state, head, earlier)) {
+          const lenBefore = state.path.length;
+          expect(movePenTowardCell(state, earlier)).toBe('none');
+          expect(state.path.length).toBe(lenBefore);
+          expect(stepPenCardinal(state, dr as -1 | 0 | 1, dc as -1 | 0 | 1)).toBe('none');
+          expect(state.path.length).toBe(lenBefore);
+          testedWallPair = true;
+          break;
+        }
+      }
+      if (testedWallPair) break;
+    }
+    expect(testedWallPair).toBe(true);
   });
 });

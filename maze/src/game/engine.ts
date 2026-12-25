@@ -58,39 +58,25 @@ export function stepPenCardinal(
 ): PenStepResult {
   if (state.status === 'solved') return 'none';
   const head = state.path[state.path.length - 1];
-  return movePenTowardCell(state, { r: head.r + dr, c: head.c + dc });
+  const next: CellPos = { r: head.r + dr, c: head.c + dc };
+  if (!canStepBetween(state, head, next)) return 'none';
+  return appendChain(state, [next]);
 }
 
 export function movePenTowardCell(state: ClassicMazeState, target: CellPos): PenStepResult {
   if (state.status === 'solved') return 'none';
-  const { rows, cols, grid, exit } = state.puzzle;
+  const { rows, cols, grid } = state.puzzle;
   if (target.r < 0 || target.r >= rows || target.c < 0 || target.c >= cols) return 'none';
 
   const head = state.path[state.path.length - 1];
   if (sameCell(head, target)) return 'none';
 
-  // 1. Retract / Erase if dragging back onto any earlier point of your drawn trail
-  const existingIdx = state.path.findIndex((p) => sameCell(p, target));
-  if (existingIdx !== -1 && existingIdx < state.path.length - 1) {
-    state.path.length = existingIdx + 1;
-    if (state.status === 'ready') state.status = 'playing';
-    trimHintIfReached(state);
-    return 'backtracked';
-  }
-
-  // 2. Direct 1-cell open step
+  // 1. Direct 1-cell open step (advances forward OR erases 1 step back ONLY through an open doorway — never across walls!)
   if (canStepBetween(state, head, target)) {
-    state.path.push({ ...target });
-    if (state.status === 'ready') state.status = 'playing';
-    trimHintIfReached(state);
-    if (sameCell(target, exit)) {
-      state.status = 'solved';
-      return 'solved';
-    }
-    return 'advanced';
+    return appendChain(state, [target]);
   }
 
-  // 3. Fast drag along a straight open hallway
+  // 2. Fast drag along a straight open hallway (forward OR backward erasing along the same open corridor)
   if (head.r === target.r || head.c === target.c) {
     const stepR = Math.sign(target.r - head.r);
     const stepC = Math.sign(target.c - head.c);
@@ -114,7 +100,7 @@ export function movePenTowardCell(state: ClassicMazeState, target: CellPos): Pen
     }
   }
 
-  // 4. Smooth fast drag around a single open L-bend inside the head..target box
+  // 3. Smooth fast drag around a single open L-bend inside the head..target box (always wall-checked)
   const manhattan = Math.abs(target.r - head.r) + Math.abs(target.c - head.c);
   if (manhattan >= 2 && manhattan <= 4) {
     const minR = Math.min(head.r, target.r);
@@ -147,7 +133,7 @@ export function movePenTowardCell(state: ClassicMazeState, target: CellPos): Pen
     }
   }
 
-  // 5. Gentle diagonal wall-slide assist
+  // 4. Gentle diagonal wall-slide assist (never backtracks, never crosses walls)
   if (target.r !== head.r && target.c !== head.c && manhattan <= 3) {
     const stepH: CellPos = { r: head.r, c: head.c + Math.sign(target.c - head.c) };
     const stepV: CellPos = { r: head.r + Math.sign(target.r - head.r), c: head.c };
