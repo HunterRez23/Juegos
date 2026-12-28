@@ -9,15 +9,11 @@ import {
   Maximize2,
   MessageSquare,
   Minimize2,
-  Music,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
-  Swords,
   Trophy,
   User,
-  Volume2,
-  VolumeX,
   Wifi,
 } from 'lucide-react';
 import { BallRackTray } from './components/BallRackTray';
@@ -50,7 +46,6 @@ import {
   buyOrEquipCue,
   CueSkinId,
   getCueSkin,
-  getJukeboxTrack,
   getNextJukeboxTrackId,
   JukeboxTrackId,
   loadPlayerProfile,
@@ -59,7 +54,6 @@ import {
 } from './game/progression';
 import { getLowestRemainingBallId, isPlayerOnEightBall } from './game/rules';
 import { CameraMode3D } from './game/scene3d';
-import { TABLE_THEMES } from './game/table';
 import {
   AiDifficulty,
   AimGuideLevel,
@@ -228,6 +222,11 @@ export const App: React.FC = () => {
       billiardAudio.setJukeboxTrack(next);
       return next;
     });
+  }, []);
+
+  const handleSelectJukeboxTrack = useCallback((track: JukeboxTrackId) => {
+    setJukeboxTrack(track);
+    billiardAudio.setJukeboxTrack(track);
   }, []);
 
   useEffect(() => {
@@ -914,17 +913,8 @@ export const App: React.FC = () => {
           )}
         </div>
 
-        {/* Right Compact Controls + Cash/Cue Shop + Jukebox + Theme Swatches + Fullscreen */}
+        {/* Right Compact Controls (Music, Sound & Felt Themes moved cleanly into Menu!) */}
         <div className="top-actions">
-          {(match.brawlWins > 0 || match.brawlLosses > 0) && (
-            <div className="brawl-record-chip mono" title="Bar Brawl Win–Loss Record">
-              <Swords size={12} />
-              <span>
-                {match.brawlWins}W-{match.brawlLosses}L
-              </span>
-            </div>
-          )}
-
           <button
             type="button"
             className="cash-shop-btn mono"
@@ -934,30 +924,6 @@ export const App: React.FC = () => {
             <Coins size={13} />
             <span>${profile.cash}</span>
           </button>
-
-          <button
-            type="button"
-            className={`icon-btn ${jukeboxTrack !== 'off' ? 'is-music-on' : ''}`}
-            onClick={handleCycleJukebox}
-            title={`Jukebox [J]: ${getJukeboxTrack(jukeboxTrack).title}`}
-            aria-label={`Jukebox: ${getJukeboxTrack(jukeboxTrack).title}`}
-          >
-            <Music size={15} />
-          </button>
-
-          <div className="quick-themes" title="Switch table felt finish">
-            {TABLE_THEMES.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`mini-felt-dot ${themeId === t.id ? 'is-active' : ''}`}
-                style={{ background: t.feltCenter, borderColor: t.railWoodLight }}
-                onClick={() => setThemeId(t.id)}
-                title={t.name}
-                aria-label={t.name}
-              />
-            ))}
-          </div>
 
           <button
             type="button"
@@ -983,12 +949,13 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            className="pill-btn"
+            className={`pill-btn ${jukeboxTrack !== 'off' ? 'has-music-dot' : ''}`}
             onClick={() => setShowSetup(true)}
-            title="Game variant, AI level, table felt, and aim guide"
+            title="Table setup, felt themes, jukebox music, and sound"
           >
             <SlidersHorizontal size={14} />
-            <span>Setup</span>
+            <span>Menu</span>
+            {jukeboxTrack !== 'off' && <span className="menu-music-dot" aria-hidden="true" />}
           </button>
 
           <button
@@ -1006,16 +973,6 @@ export const App: React.FC = () => {
             aria-label="Re-rack fresh table"
           >
             <RefreshCw size={15} />
-          </button>
-
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setSoundEnabled((s) => !s)}
-            title={soundEnabled ? 'Mute sound' : 'Unmute sound'}
-            aria-label={soundEnabled ? 'Mute sound' : 'Unmute sound'}
-          >
-            {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
           </button>
 
           <button
@@ -1234,11 +1191,15 @@ export const App: React.FC = () => {
         themeId={themeId}
         aimGuideLevel={aimGuideLevel}
         barVibe={match.barVibe}
+        soundEnabled={soundEnabled}
+        jukeboxTrack={jukeboxTrack}
         onClose={() => setShowSetup(false)}
         onApplyAndRack={handleApplySetup}
         onInstantThemeChange={setThemeId}
         onInstantAimChange={setAimGuideLevel}
         onInstantBarVibeChange={handleInstantBarVibeChange}
+        onToggleSound={() => setSoundEnabled((s) => !s)}
+        onSelectJukeboxTrack={handleSelectJukeboxTrack}
         onOpenOnlineLobby={() => setShowOnlineModal(true)}
       />
 

@@ -1,5 +1,19 @@
 import React, { useState } from 'react';
-import { Bot, Compass, Flame, Globe, Palette, Play, Sparkles, Users, X } from 'lucide-react';
+import {
+  Bot,
+  Compass,
+  Flame,
+  Globe,
+  Music,
+  Palette,
+  Play,
+  Sparkles,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { JUKEBOX_TRACKS, JukeboxTrackId } from '../game/progression';
 import { TABLE_THEMES } from '../game/table';
 import {
   AiDifficulty,
@@ -18,6 +32,8 @@ interface SetupModalProps {
   themeId: TableThemeId;
   aimGuideLevel: AimGuideLevel;
   barVibe: BarVibe;
+  soundEnabled: boolean;
+  jukeboxTrack: JukeboxTrackId;
   onClose: () => void;
   onApplyAndRack: (opts: {
     variant: PoolVariant;
@@ -30,6 +46,8 @@ interface SetupModalProps {
   onInstantThemeChange: (id: TableThemeId) => void;
   onInstantAimChange: (level: AimGuideLevel) => void;
   onInstantBarVibeChange: (vibe: BarVibe) => void;
+  onToggleSound: () => void;
+  onSelectJukeboxTrack: (track: JukeboxTrackId) => void;
   onOpenOnlineLobby: () => void;
 }
 
@@ -41,11 +59,15 @@ export const SetupModal: React.FC<SetupModalProps> = ({
   themeId: initialTheme,
   aimGuideLevel: initialAim,
   barVibe: initialBarVibe,
+  soundEnabled,
+  jukeboxTrack,
   onClose,
   onApplyAndRack,
   onInstantThemeChange,
   onInstantAimChange,
   onInstantBarVibeChange,
+  onToggleSound,
+  onSelectJukeboxTrack,
   onOpenOnlineLobby,
 }) => {
   const [variant, setVariant] = useState<PoolVariant>(initialVariant);
@@ -240,6 +262,42 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                 >
                   <strong>{title}</strong>
                   <span>{sub}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Lounge Audio & Jukebox Music */}
+          <div className="setup-group">
+            <div className="group-label-row">
+              <label className="group-label">
+                <Music size={13} /> Jukebox Music &amp; Sound
+              </label>
+              <button
+                type="button"
+                className={`sound-pill-toggle ${soundEnabled ? 'is-on' : ''}`}
+                onClick={onToggleSound}
+              >
+                {soundEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+                <span>{soundEnabled ? 'Sound FX On' : 'Sound FX Muted'}</span>
+              </button>
+            </div>
+            <div className="two-col-grid">
+              {JUKEBOX_TRACKS.map((track) => (
+                <button
+                  key={track.id}
+                  type="button"
+                  className={`theme-card jukebox-card ${jukeboxTrack === track.id ? 'is-active' : ''}`}
+                  onClick={() => onSelectJukeboxTrack(track.id)}
+                >
+                  <span
+                    className="jukebox-dot"
+                    style={{ background: track.accentHex }}
+                  />
+                  <div>
+                    <strong>{track.title}</strong>
+                    <span>{track.subtitle}</span>
+                  </div>
                 </button>
               ))}
             </div>
