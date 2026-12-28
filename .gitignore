@@ -8,6 +8,9 @@ dist/
 site/
 *.tsbuildinfo
 
+# Local-only Flutter port of VS Racing (excluded from Git per user request)
+vs-racing-flutter/
+
 # Logs & caches
 *.log
 npm-debug.log*
