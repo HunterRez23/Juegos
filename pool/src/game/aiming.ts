@@ -371,8 +371,6 @@ export function computeAimPrediction(params: {
       objectStartY: null,
       objectEndX: null,
       objectEndY: null,
-      objectBounceEndX: null,
-      objectBounceEndY: null,
       cuePath: [],
       cueDeflectX: null,
       cueDeflectY: null,
@@ -431,8 +429,6 @@ export function computeAimPrediction(params: {
 
     let ux = nx;
     let uy = ny;
-    let objSpd = 0;
-    let objSideSpin = 0;
 
     if (velAlongNormal < 0) {
       const jImp = (-(1 + BALL_RESTITUTION) * velAlongNormal) * 0.5;
@@ -452,18 +448,17 @@ export function computeAimPrediction(params: {
       // Object ball departure vector (includes exact SIT + CIT throw!)
       const objVx = jImp * nx - totalTanImp * tx;
       const objVy = jImp * ny - totalTanImp * ty;
-      objSpd = Math.hypot(objVx, objVy);
+      const objSpd = Math.hypot(objVx, objVy);
       if (objSpd > 1e-4) {
         ux = objVx / objSpd;
         uy = objVy / objSpd;
       }
 
-      // Gear-Effect opposite English transferred to struck object ball
+      // Reduce cue ball English proportionally on gear-effect contact
       let spinTransfer = 0;
       if (Math.abs(cueSim.sideSpin) > 0.25 && jImp > 45) {
         const gearStrength = Math.min(1, jImp / 480);
         spinTransfer = cueSim.sideSpin * GEAR_SPIN_TRANSFER_RATIO * gearStrength;
-        objSideSpin = -spinTransfer;
       }
 
       // Update cue ball post-impact linear velocity & remaining English (rollVx/rollVy preserved!)
@@ -472,58 +467,20 @@ export function computeAimPrediction(params: {
       cueSim.sideSpin -= spinTransfer * 0.72;
     }
 
-    // Trace object ball departure line from true object-ball center up to `guideLength`
+    // Trace object ball departure line from true object-ball center up to `guideLength` (stops at rail/ball/pocket)
     let objDist = guideLength;
-    let objStoppedAt: 'length' | 'rail' | 'ball' | 'pocket' = 'length';
-    let objRailNx = 0;
-    let objRailNy = 0;
     let aimedPocketId: number | null = null;
 
-    if (ux < -1e-6) {
-      const t = (BALL_R - hitBall.x) / ux;
-      if (t < objDist) {
-        objDist = t;
-        objStoppedAt = 'rail';
-        objRailNx = 1;
-        objRailNy = 0;
-      }
-    } else if (ux > 1e-6) {
-      const t = (PLAY_W - BALL_R - hitBall.x) / ux;
-      if (t < objDist) {
-        objDist = t;
-        objStoppedAt = 'rail';
-        objRailNx = -1;
-        objRailNy = 0;
-      }
-    }
-    if (uy < -1e-6) {
-      const t = (BALL_R - hitBall.y) / uy;
-      if (t < objDist - 0.5) {
-        objDist = t;
-        objStoppedAt = 'rail';
-        objRailNx = 0;
-        objRailNy = 1;
-      } else if (objStoppedAt === 'rail' && Math.abs(t - objDist) <= 0.5) {
-        objRailNy = 1;
-      }
-    } else if (uy > 1e-6) {
-      const t = (PLAY_H - BALL_R - hitBall.y) / uy;
-      if (t < objDist - 0.5) {
-        objDist = t;
-        objStoppedAt = 'rail';
-        objRailNx = 0;
-        objRailNy = -1;
-      } else if (objStoppedAt === 'rail' && Math.abs(t - objDist) <= 0.5) {
-        objRailNy = -1;
-      }
-    }
+    if (ux < -1e-6) objDist = Math.min(objDist, (BALL_R - hitBall.x) / ux);
+    else if (ux > 1e-6) objDist = Math.min(objDist, (PLAY_W - BALL_R - hitBall.x) / ux);
+    if (uy < -1e-6) objDist = Math.min(objDist, (BALL_R - hitBall.y) / uy);
+    else if (uy > 1e-6) objDist = Math.min(objDist, (PLAY_H - BALL_R - hitBall.y) / uy);
 
     for (const other of balls) {
       if (other.id === 0 || other.id === hitBall.id || other.pocketed || other.dropping) continue;
       const t = rayCircleDistance(hitBall.x, hitBall.y, ux, uy, other.x, other.y, hitRadius);
       if (t !== null && t < objDist) {
         objDist = t;
-        objStoppedAt = 'ball';
       }
     }
 
@@ -535,7 +492,6 @@ export function computeAimPrediction(params: {
       if (tP !== null && tP <= objDist + 28) {
         aimedPocketId = p.id;
         objDist = Math.min(objDist, tP);
-        objStoppedAt = 'pocket';
         break;
       }
     }
@@ -544,62 +500,14 @@ export function computeAimPrediction(params: {
     const objectEndX = hitBall.x + ux * clampedObjDist;
     const objectEndY = hitBall.y + uy * clampedObjDist;
 
-    // Optional object-ball bank bounce off a cushion (shows Gear-Effect spin transfer live!)
-    let objectBounceEndX: number | null = null;
-    let objectBounceEndY: number | null = null;
-    if (
-      objStoppedAt === 'rail' &&
-      aimedPocketId === null &&
-      guideLength > 200 &&
-      objSpd > 80 &&
-      (objRailNx !== 0 || objRailNy !== 0)
-    ) {
-      const rLen = Math.hypot(objRailNx, objRailNy);
-      const rnx = objRailNx / rLen;
-      const rny = objRailNy / rLen;
-      const objTravelT = objDist / Math.max(180, objSpd);
-      const bankSim: SimBall = {
-        x: objectEndX,
-        y: objectEndY,
-        vx: ux * objSpd,
-        vy: uy * objSpd,
-        rollVx: ux * objSpd * 0.72,
-        rollVy: uy * objSpd * 0.72,
-        sideSpin: objSideSpin * Math.exp(-SIDE_SPIN_DECAY_RATE * objTravelT),
-      };
-      if (applyRailBounce(bankSim, rnx, rny)) {
-        const bSpd = Math.hypot(bankSim.vx, bankSim.vy);
-        if (bSpd > 20) {
-          const bdx = bankSim.vx / bSpd;
-          const bdy = bankSim.vy / bSpd;
-          let bankDist = Math.min(230, guideLength * 0.44);
-          if (bdx < -1e-6) bankDist = Math.min(bankDist, (BALL_R - objectEndX) / bdx);
-          else if (bdx > 1e-6) bankDist = Math.min(bankDist, (PLAY_W - BALL_R - objectEndX) / bdx);
-          if (bdy < -1e-6) bankDist = Math.min(bankDist, (BALL_R - objectEndY) / bdy);
-          else if (bdy > 1e-6) bankDist = Math.min(bankDist, (PLAY_H - BALL_R - objectEndY) / bdy);
-          for (const other of balls) {
-            if (other.id === 0 || other.id === hitBall.id || other.pocketed || other.dropping) {
-              continue;
-            }
-            const t = rayCircleDistance(objectEndX, objectEndY, bdx, bdy, other.x, other.y, hitRadius);
-            if (t !== null && t < bankDist) bankDist = t;
-          }
-          if (bankDist > 16) {
-            objectBounceEndX = objectEndX + bdx * bankDist;
-            objectBounceEndY = objectEndY + bdy * bankDist;
-          }
-        }
-      }
-    }
-
-    // Trace exact post-impact cue-ball curve (Follow / Draw / Stun / English + rail rebound!)
-    const cueMaxDist = Math.min(hasSpinEffect ? 275 : 205, guideLength * 0.55);
+    // Trace single-stage post-impact cue-ball curve (Follow / Draw / Stun / English; stops cleanly at first rail!)
+    const cueMaxDist = Math.min(hasSpinEffect ? 185 : 130, guideLength * 0.38);
     const rawCuePath = traceSimulatedPath({
       init: cueSim,
       balls,
       excludeBallId: hitBall.id,
       maxDist: cueMaxDist,
-      maxBounces: 1,
+      maxBounces: 0,
     });
     const pathLen =
       rawCuePath.length >= 2
@@ -623,8 +531,6 @@ export function computeAimPrediction(params: {
       objectStartY: hitBall.y,
       objectEndX,
       objectEndY,
-      objectBounceEndX,
-      objectBounceEndY,
       cuePath,
       cueDeflectX: lastCuePt ? lastCuePt.x : null,
       cueDeflectY: lastCuePt ? lastCuePt.y : null,
@@ -652,7 +558,7 @@ export function computeAimPrediction(params: {
     cueSim.x = impactX + nx * 0.35;
     cueSim.y = impactY + ny * 0.35;
 
-    const railMaxDist = Math.min(480, guideLength * 0.92);
+    const railMaxDist = Math.min(310, guideLength * 0.6);
     cuePath = traceSimulatedPath({
       init: cueSim,
       balls,
@@ -675,8 +581,6 @@ export function computeAimPrediction(params: {
     objectStartY: null,
     objectEndX: null,
     objectEndY: null,
-    objectBounceEndX: null,
-    objectBounceEndY: null,
     cuePath,
     cueDeflectX: lastCuePt ? lastCuePt.x : null,
     cueDeflectY: lastCuePt ? lastCuePt.y : null,

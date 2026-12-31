@@ -1202,25 +1202,6 @@ export class PoolRenderer {
         ctx.lineTo(endX, endY);
         ctx.stroke();
 
-        // Object ball post-rail bank bounce (reflects Gear-Effect spin transfer off rails!)
-        if (
-          level !== 'short' &&
-          guide.objectBounceEndX !== null &&
-          guide.objectBounceEndY !== null &&
-          drawD >= totalD - 0.5
-        ) {
-          ctx.strokeStyle = guide.hasSpinEffect
-            ? 'rgba(253, 224, 71, 0.78)'
-            : 'rgba(255, 255, 255, 0.58)';
-          ctx.lineWidth = 1.9;
-          ctx.setLineDash([6, 5]);
-          ctx.beginPath();
-          ctx.moveTo(endX, endY);
-          ctx.lineTo(guide.objectBounceEndX, guide.objectBounceEndY);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-
         if (isPot && guide.aimedPocketId !== null) {
           const p = POCKETS[guide.aimedPocketId];
           ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';

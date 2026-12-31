@@ -137,8 +137,6 @@ export interface AimPrediction {
   objectStartY: number | null;
   objectEndX: number | null;
   objectEndY: number | null;
-  objectBounceEndX: number | null;
-  objectBounceEndY: number | null;
   cuePath: Vec2[];
   cueDeflectX: number | null;
   cueDeflectY: number | null;

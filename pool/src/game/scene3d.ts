@@ -172,7 +172,6 @@ export class PoolScene3D {
   // 3D Aiming Beams (real 3D cylinders instead of 1px WebGL lines!) & 3D Glass Ghost Ball
   private aimCueBeam!: THREE.Mesh;
   private aimObjBeam!: THREE.Mesh;
-  private aimObjBounceBeam!: THREE.Mesh;
   private aimCuePathBeams: THREE.Mesh[] = [];
   private aimCueArrowMesh!: THREE.Mesh;
   private ghostBallMesh!: THREE.Mesh;
@@ -2611,7 +2610,6 @@ export class PoolScene3D {
 
     this.aimCueBeam = makeBeam(0.0028, 0xf8fafc, 0.85);
     this.aimObjBeam = makeBeam(0.0031, 0x34d399, 0.92);
-    this.aimObjBounceBeam = makeBeam(0.0025, 0xfde047, 0.78);
     this.aimCuePathBeams = [];
     for (let i = 0; i < 14; i += 1) {
       this.aimCuePathBeams.push(makeBeam(0.0028, 0x38bdf8, 0.9));
@@ -2986,32 +2984,11 @@ export class PoolScene3D {
             slateToWorld(sx, sy, beamY),
             slateToWorld(ex, ey, beamY),
           );
-
-          // Object ball post-rail bank bounce (Gear-Effect spin transfer off rails!)
-          if (
-            cue.aimGuideLevel !== 'short' &&
-            guide.objectBounceEndX !== null &&
-            guide.objectBounceEndY !== null &&
-            drawD >= totalD - 0.5
-          ) {
-            (this.aimObjBounceBeam.material as THREE.MeshBasicMaterial).color.setHex(
-              guide.hasSpinEffect ? 0xfde047 : 0xe2e8f0,
-            );
-            this.placeBeam(
-              this.aimObjBounceBeam,
-              slateToWorld(ex, ey, beamY),
-              slateToWorld(guide.objectBounceEndX, guide.objectBounceEndY, beamY),
-            );
-          } else {
-            this.aimObjBounceBeam.visible = false;
-          }
         } else {
           this.aimObjBeam.visible = false;
-          this.aimObjBounceBeam.visible = false;
         }
       } else {
         this.aimObjBeam.visible = false;
-        this.aimObjBounceBeam.visible = false;
       }
 
       // Render curved post-contact cue path (lifted cleanly above white aim beam so Follow/Draw is NEVER hidden!)
@@ -3057,7 +3034,6 @@ export class PoolScene3D {
     } else {
       this.aimCueBeam.visible = false;
       this.aimObjBeam.visible = false;
-      this.aimObjBounceBeam.visible = false;
       for (const beam of this.aimCuePathBeams) {
         beam.visible = false;
       }
