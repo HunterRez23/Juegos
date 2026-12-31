@@ -1216,22 +1216,24 @@ export class PoolRenderer {
     if (guide.cuePath.length >= 2 && !isFoul) {
       const pts = guide.cuePath;
       const spinTint = guide.hasSpinEffect
-        ? 'rgba(34, 211, 238, 0.96)'
-        : 'rgba(125, 211, 252, 0.76)';
+        ? 'rgba(125, 211, 252, 0.86)'
+        : 'rgba(125, 211, 252, 0.64)';
 
-      // Subtle dark contrast backing so straight Follow/Draw stays unmistakable over white aim lines
-      ctx.strokeStyle = 'rgba(6, 13, 22, 0.52)';
-      ctx.lineWidth = 4.2;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i += 1) {
-        ctx.lineTo(pts[i].x, pts[i].y);
+      // Subtle dark backing only when spin is applied so straight Follow/Draw stays legible
+      if (guide.hasSpinEffect) {
+        ctx.strokeStyle = 'rgba(6, 13, 22, 0.36)';
+        ctx.lineWidth = 3.2;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i += 1) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
 
       ctx.strokeStyle = spinTint;
-      ctx.lineWidth = guide.hasSpinEffect ? 2.4 : 1.9;
+      ctx.lineWidth = guide.hasSpinEffect ? 1.95 : 1.7;
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i += 1) {
@@ -1239,7 +1241,7 @@ export class PoolRenderer {
       }
       ctx.stroke();
 
-      // Crisp directional arrowhead at tip of cue-ball path (shows Follow/Draw/English clearly!)
+      // Subtle compact directional tip arrow so Follow/Draw/English direction reads cleanly
       const endPt = pts[pts.length - 1];
       const prevPt = pts[pts.length - 2];
       const adx = endPt.x - prevPt.x;
@@ -1247,17 +1249,17 @@ export class PoolRenderer {
       const aLen = Math.hypot(adx, ady);
       if (aLen > 2) {
         const ang = Math.atan2(ady, adx);
-        const headLen = guide.hasSpinEffect ? 9.5 : 7.5;
+        const headLen = guide.hasSpinEffect ? 7 : 5.5;
         ctx.fillStyle = spinTint;
         ctx.beginPath();
-        ctx.moveTo(endPt.x + Math.cos(ang) * 2.5, endPt.y + Math.sin(ang) * 2.5);
+        ctx.moveTo(endPt.x + Math.cos(ang) * 1.8, endPt.y + Math.sin(ang) * 1.8);
         ctx.lineTo(
-          endPt.x - Math.cos(ang - 0.46) * headLen,
-          endPt.y - Math.sin(ang - 0.46) * headLen,
+          endPt.x - Math.cos(ang - 0.45) * headLen,
+          endPt.y - Math.sin(ang - 0.45) * headLen,
         );
         ctx.lineTo(
-          endPt.x - Math.cos(ang + 0.46) * headLen,
-          endPt.y - Math.sin(ang + 0.46) * headLen,
+          endPt.x - Math.cos(ang + 0.45) * headLen,
+          endPt.y - Math.sin(ang + 0.45) * headLen,
         );
         ctx.closePath();
         ctx.fill();

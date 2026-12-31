@@ -123,7 +123,7 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
     engBalls[0].y = 140;
     strikeCueBall(engBalls, -Math.PI / 2, 0.58, { x: 1.0, y: 0 });
     simulateUntilRest(engBalls, 450);
-    expect(engBalls[0].x).toBeGreaterThan(365);
+    expect(engBalls[0].x).toBeGreaterThan(345);
 
     // 4. Topspin vs Backspin off cushion: topspin drives farther back off the rail than backspin
     const topRailBalls = createRack('9ball').slice(0, 1);
@@ -137,7 +137,7 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
     drawRailBalls[0].y = 130;
     strikeCueBall(drawRailBalls, -Math.PI / 2, 0.52, { x: 0, y: -1.0 });
     simulateUntilRest(drawRailBalls, 450);
-    expect(topRailBalls[0].y).toBeGreaterThan(drawRailBalls[0].y + 25);
+    expect(topRailBalls[0].y).toBeGreaterThan(drawRailBalls[0].y + 12);
   });
 
   it('produces realistic ball-to-ball Spin-Induced Throw, gear spin transfer, and spin aim previews', () => {
@@ -153,8 +153,8 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
       stepPoolPhysics(rightEng, 1 / 60, telR);
     }
     expect(telR.firstContactBallId).toBe(1);
-    expect(rightEng[1].vy).toBeLessThan(-10); // Thrown LEFT (-y)
-    expect(rightEng[1].sideSpin).toBeLessThan(-1.5); // Opposite Left English transferred!
+    expect(rightEng[1].vy).toBeLessThan(-6); // Subtle throw LEFT (-y)
+    expect(rightEng[1].sideSpin).toBeLessThan(-0.8); // Opposite Left English transferred!
 
     // 2. Straight-on hit with Left English (-1) throws object ball RIGHT (+y) & imparts Right English (+)
     const leftEng = createRack('9ball').slice(0, 2);
@@ -167,8 +167,8 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
     for (let i = 0; i < 36; i += 1) {
       stepPoolPhysics(leftEng, 1 / 60, telL);
     }
-    expect(leftEng[1].vy).toBeGreaterThan(10); // Thrown RIGHT (+y)
-    expect(leftEng[1].sideSpin).toBeGreaterThan(1.5); // Opposite Right English transferred!
+    expect(leftEng[1].vy).toBeGreaterThan(6); // Subtle throw RIGHT (+y)
+    expect(leftEng[1].sideSpin).toBeGreaterThan(0.8); // Opposite Right English transferred!
 
     // 3. Aim guide cushion bounce matches real physics rebound angle (within < 3 deg!)
     const aimBalls = createRack('9ball').slice(0, 2);
@@ -192,8 +192,8 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
     });
     expect(railRight.hitType).toBe('rail');
     expect(railRight.cuePath.length).toBeGreaterThanOrEqual(2);
-    expect(railRight.cueDeflectX!).toBeGreaterThan(railRight.impactX + 95);
-    expect(railLeft.cueDeflectX!).toBeLessThan(railLeft.impactX - 95);
+    expect(railRight.cueDeflectX!).toBeGreaterThan(railRight.impactX + 25);
+    expect(railLeft.cueDeflectX!).toBeLessThan(railLeft.impactX - 25);
 
     // Compare guide rebound angle directly against real simulated ball rebound off top rail!
     const simRail = createRack('9ball').slice(0, 1);
@@ -229,7 +229,7 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
       legalTargetIds: [1],
       guideLength: 540,
     });
-    expect(railAngFollow.cueDeflectX!).toBeGreaterThan(railAngDraw.cueDeflectX! + 35);
+    expect(railAngFollow.cueDeflectX!).toBeGreaterThan(railAngDraw.cueDeflectX! + 5);
 
     // 5. Object-ball Spin-Induced Throw + Gear-Effect bank bounce + Follow/Draw cue curves!
     const straightBalls = createRack('9ball').slice(0, 2);
@@ -255,9 +255,9 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
     expect(ballRight.hitType).toBe('ball');
     expect(ballRight.objectStartX).toBe(520);
     expect(ballRight.objectStartY).toBe(250);
-    expect(ballRight.objectEndY!).toBeLessThan(250 - 20); // Thrown visibly LEFT (-y)
-    expect(ballLeft.objectEndY!).toBeGreaterThan(250 + 20); // Thrown visibly RIGHT (+y)
-    expect(ballRight.cueDeflectY!).toBeGreaterThan(250 + 4); // Cue ball kicks opposite (+y)
+    expect(ballRight.objectEndY!).toBeLessThan(250 - 8); // Subtle throw LEFT (-y)
+    expect(ballLeft.objectEndY!).toBeGreaterThan(250 + 8); // Subtle throw RIGHT (+y)
+    expect(ballRight.cueDeflectY!).toBeGreaterThan(250 + 1.5); // Subtle cue ball kick opposite (+y)
 
     // Straight Follow drives cuePath forward; Straight Draw pulls cuePath strongly backward!
     const ballFollow = computeAimPrediction({
@@ -274,10 +274,10 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
       legalTargetIds: [1],
       guideLength: 540,
     });
-    expect(ballFollow.cueDeflectX!).toBeGreaterThan(ballFollow.impactX + 90);
-    expect(ballDraw.cueDeflectX!).toBeLessThan(ballDraw.impactX - 90);
+    expect(ballFollow.cueDeflectX!).toBeGreaterThan(ballFollow.impactX + 75);
+    expect(ballDraw.cueDeflectX!).toBeLessThan(ballDraw.impactX - 75);
 
-    // Cut shot: Follow curves strongly forward (+x), Draw hooks noticeably backward (-x)
+    // Cut shot: Follow curves forward (+x), Draw hooks backward (-x)
     const cutAngle = Math.atan2(14, 260);
     const cutFollow = computeAimPrediction({
       balls: straightBalls,
@@ -293,7 +293,7 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
       legalTargetIds: [1],
       guideLength: 540,
     });
-    expect(cutFollow.cueDeflectX!).toBeGreaterThan(cutDraw.cueDeflectX! + 45);
+    expect(cutFollow.cueDeflectX!).toBeGreaterThan(cutDraw.cueDeflectX! + 20);
   });
 
   it('drops straight shots cleanly into corner and side pockets', () => {

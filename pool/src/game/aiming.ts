@@ -5,11 +5,18 @@ import {
   DRAW_SPIN_FACTOR,
   FOLLOW_SPIN_FACTOR,
   GEAR_SPIN_TRANSFER_RATIO,
+  RAIL_ENGLISH_IMPACT_DIVISOR,
   RAIL_ENGLISH_KICK_COEFF,
   RAIL_MAX_ENGLISH_RATIO,
   RAIL_RESTITUTION,
+  RAIL_ROLL_TAN_COEFF,
+  RAIL_ROLL_TAN_RATIO,
   RAIL_SIDE_SPIN_RETENTION,
+  RAIL_SPIN_BIAS_MAX,
+  RAIL_SPIN_BIAS_MIN,
+  RAIL_SPIN_BIAS_SCALE,
   SIDE_SPIN_DECAY_RATE,
+  SIDE_SPIN_SPEED_DIVISOR,
   SIDE_SPIN_STRIKE_SCALE,
   SIT_MAX_RATIO,
   SIT_SPIN_COEFF,
@@ -96,23 +103,26 @@ function applyRailBounce(s: SimBall, nx: number, ny: number): boolean {
   const ty = nx;
   const vt = s.vx * tx + s.vy * ty;
   const impactSpeed = -vn;
-  const impactScale = Math.min(1, impactSpeed / 220);
+  const impactScale = Math.min(1, impactSpeed / RAIL_ENGLISH_IMPACT_DIVISOR);
 
   const rawEnglishKick = -s.sideSpin * RAIL_ENGLISH_KICK_COEFF * impactScale;
-  const maxEnglishKick = Math.max(impactSpeed * RAIL_MAX_ENGLISH_RATIO, 130);
+  const maxEnglishKick = Math.max(impactSpeed * RAIL_MAX_ENGLISH_RATIO, 95);
   const englishKick = Math.max(-maxEnglishKick, Math.min(maxEnglishKick, rawEnglishKick));
 
   const incomingRollN = s.rollVx * nx + s.rollVy * ny;
   const excessTopSpin = -(incomingRollN - vn);
   const spinReboundBias = Math.max(
-    -0.16,
-    Math.min(0.12, (excessTopSpin / Math.max(420, impactSpeed * 2.2)) * 0.14),
+    RAIL_SPIN_BIAS_MIN,
+    Math.min(
+      RAIL_SPIN_BIAS_MAX,
+      (excessTopSpin / Math.max(420, impactSpeed * 2.2)) * RAIL_SPIN_BIAS_SCALE,
+    ),
   );
   const rollVt = s.rollVx * tx + s.rollVy * ty;
-  const maxRollTanKick = impactSpeed * 0.22;
+  const maxRollTanKick = impactSpeed * RAIL_ROLL_TAN_RATIO;
   const rollTanKick = Math.max(
     -maxRollTanKick,
-    Math.min(maxRollTanKick, (rollVt - vt) * 0.14),
+    Math.min(maxRollTanKick, (rollVt - vt) * RAIL_ROLL_TAN_COEFF),
   );
 
   const newVn = impactSpeed * (RAIL_RESTITUTION + spinReboundBias);
@@ -143,7 +153,8 @@ function advanceStraightToImpact(
     vy: dy * REF_SHOT_SPEED,
     rollVx: dx * REF_SHOT_SPEED * spinFactor,
     rollVy: dy * REF_SHOT_SPEED * spinFactor,
-    sideSpin: spin.x * Math.min(1.35, REF_SHOT_SPEED / 1200) * SIDE_SPIN_STRIKE_SCALE,
+    sideSpin:
+      spin.x * Math.min(1.3, REF_SHOT_SPEED / SIDE_SPIN_SPEED_DIVISOR) * SIDE_SPIN_STRIKE_SCALE,
   };
 
   let traveled = 0;
@@ -500,8 +511,8 @@ export function computeAimPrediction(params: {
     const objectEndX = hitBall.x + ux * clampedObjDist;
     const objectEndY = hitBall.y + uy * clampedObjDist;
 
-    // Trace single-stage post-impact cue-ball curve (Follow / Draw / Stun / English; stops cleanly at first rail!)
-    const cueMaxDist = Math.min(hasSpinEffect ? 185 : 130, guideLength * 0.38);
+    // Trace single-stage post-impact cue-ball curve (compact & realistic; stops cleanly at first rail!)
+    const cueMaxDist = Math.min(hasSpinEffect ? 130 : 105, guideLength * 0.36);
     const rawCuePath = traceSimulatedPath({
       init: cueSim,
       balls,
@@ -558,7 +569,7 @@ export function computeAimPrediction(params: {
     cueSim.x = impactX + nx * 0.35;
     cueSim.y = impactY + ny * 0.35;
 
-    const railMaxDist = Math.min(310, guideLength * 0.6);
+    const railMaxDist = Math.min(145, guideLength * 0.38);
     cuePath = traceSimulatedPath({
       init: cueSim,
       balls,

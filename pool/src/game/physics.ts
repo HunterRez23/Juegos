@@ -27,16 +27,23 @@ const STOP_SPEED_THRESHOLD = 3.6;
 export const SLIDE_ACCEL = 300;
 export const FOLLOW_SPIN_FACTOR = 1.55;
 export const DRAW_SPIN_FACTOR = 1.75;
-export const SIDE_SPIN_STRIKE_SCALE = 18.5;
-export const SIDE_SPIN_DECAY_RATE = 0.42;
-export const RAIL_ENGLISH_KICK_COEFF = 28.0;
-export const RAIL_MAX_ENGLISH_RATIO = 0.72;
-export const RAIL_SIDE_SPIN_RETENTION = 0.64;
+export const SIDE_SPIN_STRIKE_SCALE = 16.5;
+export const SIDE_SPIN_SPEED_DIVISOR = 1300;
+export const SIDE_SPIN_DECAY_RATE = 1.05;
+export const RAIL_ENGLISH_KICK_COEFF = 21.0;
+export const RAIL_ENGLISH_IMPACT_DIVISOR = 250;
+export const RAIL_MAX_ENGLISH_RATIO = 0.44;
+export const RAIL_SIDE_SPIN_RETENTION = 0.56;
+export const RAIL_SPIN_BIAS_SCALE = 0.075;
+export const RAIL_SPIN_BIAS_MIN = -0.08;
+export const RAIL_SPIN_BIAS_MAX = 0.06;
+export const RAIL_ROLL_TAN_RATIO = 0.1;
+export const RAIL_ROLL_TAN_COEFF = 0.07;
 export const CIT_MAX_RATIO = 0.022;
 export const CIT_SLIP_COEFF = 0.015;
-export const SIT_MAX_RATIO = 0.11;
-export const SIT_SPIN_COEFF = 5.6;
-export const GEAR_SPIN_TRANSFER_RATIO = 0.44;
+export const SIT_MAX_RATIO = 0.052;
+export const SIT_SPIN_COEFF = 2.6;
+export const GEAR_SPIN_TRANSFER_RATIO = 0.24;
 
 function createBall(id: number, x: number, y: number): BallState {
   const tiltAxisX = Math.sin(id * 2.1);
@@ -160,8 +167,9 @@ export function strikeCueBall(
   cue.rollVx = dx * speed * spinFactor;
   cue.rollVy = dy * speed * spinFactor;
 
-  // Left/right english scales cleanly with shot speed (rich tournament range)
-  cue.sideSpin = spin.x * Math.min(1.35, speed / 1200) * SIDE_SPIN_STRIKE_SCALE;
+  // Left/right english scales cleanly with shot speed
+  cue.sideSpin =
+    spin.x * Math.min(1.3, speed / SIDE_SPIN_SPEED_DIVISOR) * SIDE_SPIN_STRIKE_SCALE;
 
   return { type: 'cue', intensity: clampedPower };
 }
@@ -279,31 +287,33 @@ function resolveBallRails(b: BallState, telemetry: ShotTelemetry): number {
         const ty = nx;
         const vt = b.vx * tx + b.vy * ty;
 
-        // Cushion restitution + authentic English tangential kick & Follow/Draw rebound bias
+        // Cushion restitution + subtle authentic English kick & Follow/Draw rebound bias
         const impactSpeed = -vn;
-        const impactScale = Math.min(1, impactSpeed / 220);
+        const impactScale = Math.min(1, impactSpeed / RAIL_ENGLISH_IMPACT_DIVISOR);
 
-        // Running vs reverse English tangential kick (capped safely to prevent energy blowups on soft touches)
+        // Running vs reverse English tangential kick (bounded so gentle touches stay controlled)
         const rawEnglishKick = -b.sideSpin * RAIL_ENGLISH_KICK_COEFF * impactScale;
-        const maxEnglishKick = Math.max(impactSpeed * RAIL_MAX_ENGLISH_RATIO, 130);
+        const maxEnglishKick = Math.max(impactSpeed * RAIL_MAX_ENGLISH_RATIO, 95);
         const englishKick = Math.max(
           -maxEnglishKick,
           Math.min(maxEnglishKick, rawEnglishKick),
         );
 
-        // Excess topspin (Follow) drives livelier & wider off an angled cushion;
-        // excess backspin (Draw) bites into the rubber and checks/shortens the rebound!
+        // Subtle topspin/backspin cushion rebound bias (Follow drives slightly livelier, Draw checks slightly)
         const incomingRollN = b.rollVx * nx + b.rollVy * ny;
         const excessTopSpin = -(incomingRollN - vn); // >0 = topspin into rail, <0 = backspin
         const spinReboundBias = Math.max(
-          -0.16,
-          Math.min(0.12, excessTopSpin / Math.max(420, impactSpeed * 2.2) * 0.14),
+          RAIL_SPIN_BIAS_MIN,
+          Math.min(
+            RAIL_SPIN_BIAS_MAX,
+            (excessTopSpin / Math.max(420, impactSpeed * 2.2)) * RAIL_SPIN_BIAS_SCALE,
+          ),
         );
         const rollVt = b.rollVx * tx + b.rollVy * ty;
-        const maxRollTanKick = impactSpeed * 0.22;
+        const maxRollTanKick = impactSpeed * RAIL_ROLL_TAN_RATIO;
         const rollTanKick = Math.max(
           -maxRollTanKick,
-          Math.min(maxRollTanKick, (rollVt - vt) * 0.14),
+          Math.min(maxRollTanKick, (rollVt - vt) * RAIL_ROLL_TAN_COEFF),
         );
 
         const newVn = impactSpeed * (RAIL_RESTITUTION + spinReboundBias);

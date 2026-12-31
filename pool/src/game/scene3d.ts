@@ -2612,17 +2612,17 @@ export class PoolScene3D {
     this.aimObjBeam = makeBeam(0.0031, 0x34d399, 0.92);
     this.aimCuePathBeams = [];
     for (let i = 0; i < 14; i += 1) {
-      this.aimCuePathBeams.push(makeBeam(0.0028, 0x38bdf8, 0.9));
+      this.aimCuePathBeams.push(makeBeam(0.0023, 0x7dd3fc, 0.72));
     }
 
-    const arrowGeo = new THREE.ConeGeometry(0.0085, 0.026, 10);
+    const arrowGeo = new THREE.ConeGeometry(0.0058, 0.017, 10);
     arrowGeo.rotateX(Math.PI / 2); // Tip aligned along +Z so lookAt() points straight forward
     this.aimCueArrowMesh = new THREE.Mesh(
       arrowGeo,
       new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: 0x7dd3fc,
         transparent: true,
-        opacity: 0.94,
+        opacity: 0.78,
         depthWrite: false,
       }),
     );
@@ -2991,10 +2991,10 @@ export class PoolScene3D {
         this.aimObjBeam.visible = false;
       }
 
-      // Render curved post-contact cue path (lifted cleanly above white aim beam so Follow/Draw is NEVER hidden!)
-      const cuePathY = beamY + 0.0042;
-      const cuePathColor = guide.hasSpinEffect ? 0x22d3ee : 0x7dd3fc;
-      const cuePathOpacity = guide.hasSpinEffect ? 0.94 : 0.72;
+      // Render subtle post-contact cue path (lifted cleanly above white aim beam so Follow/Draw stays visible)
+      const cuePathY = beamY + 0.0036;
+      const cuePathColor = guide.hasSpinEffect ? 0x56ccf2 : 0x7dd3fc;
+      const cuePathOpacity = guide.hasSpinEffect ? 0.78 : 0.62;
       const pts = !isFoul ? guide.cuePath : [];
       const segCount = Math.min(this.aimCuePathBeams.length, Math.max(0, pts.length - 1));
       for (let i = 0; i < this.aimCuePathBeams.length; i += 1) {
