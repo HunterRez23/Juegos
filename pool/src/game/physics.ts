@@ -145,8 +145,8 @@ export function strikeCueBall(
   cue.rollVx = dx * speed * spinFactor;
   cue.rollVy = dy * speed * spinFactor;
 
-  // Left/right english scales cleanly with shot speed
-  cue.sideSpin = spin.x * Math.min(1.3, speed / 1350) * 15.5;
+  // Left/right english scales cleanly with shot speed (rich tournament range)
+  cue.sideSpin = spin.x * Math.min(1.35, speed / 1200) * 18.5;
 
   return { type: 'cue', intensity: clampedPower };
 }
@@ -264,11 +264,28 @@ function resolveBallRails(b: BallState, telemetry: ShotTelemetry): number {
         const ty = nx;
         const vt = b.vx * tx + b.vy * ty;
 
-        // Cushion restitution + authentic English tangential kick (scaled by impact so gentle
-        // touches along a rail never explode sideways!)
-        const impactScale = Math.min(1, -vn / 260);
-        const englishKick = -b.sideSpin * 18.5 * impactScale;
-        const newVn = -vn * RAIL_RESTITUTION;
+        // Cushion restitution + authentic English tangential kick & Follow/Draw rebound bias
+        const impactSpeed = -vn;
+        const impactScale = Math.min(1, impactSpeed / 220);
+
+        // Running vs reverse English tangential kick (capped safely to prevent energy blowups on soft touches)
+        const rawEnglishKick = -b.sideSpin * 26.5 * impactScale;
+        const maxEnglishKick = Math.max(impactSpeed * 0.68, 120);
+        const englishKick = Math.max(
+          -maxEnglishKick,
+          Math.min(maxEnglishKick, rawEnglishKick),
+        );
+
+        // Excess topspin (Follow) drives slightly livelier off the cushion;
+        // excess backspin (Draw) bites into the rail and checks/shortens the rebound!
+        const incomingRollN = b.rollVx * nx + b.rollVy * ny;
+        const excessTopSpin = -(incomingRollN - vn); // >0 = topspin into rail, <0 = backspin
+        const spinReboundBias = Math.max(
+          -0.16,
+          Math.min(0.12, excessTopSpin / Math.max(420, impactSpeed * 2.2) * 0.14),
+        );
+
+        const newVn = impactSpeed * (RAIL_RESTITUTION + spinReboundBias);
         const newVt = vt * 0.96 + englishKick;
 
         b.vx = nx * newVn + tx * newVt;
@@ -283,7 +300,8 @@ function resolveBallRails(b: BallState, telemetry: ShotTelemetry): number {
         b.rollVx = nx * newRollVn + tx * newRollVt;
         b.rollVy = ny * newRollVn + ty * newRollVt;
 
-        b.sideSpin *= 0.55;
+        // Side spin is partially absorbed by the cushion rubber, leaving plenty for 2-rail routes
+        b.sideSpin *= 0.62;
 
         telemetry.anyRailHit = true;
         if (telemetry.firstContactBallId !== null) {
@@ -381,8 +399,8 @@ export function stepPoolPhysics(
         }
       }
 
-      // Gentle felt decay of Z-axis side spin (english)
-      b.sideSpin *= Math.exp(-1.7 * subDt);
+      // Realistic slow felt decay of Z-axis side spin (english carries cleanly to distant rails)
+      b.sideSpin *= Math.exp(-0.78 * subDt);
       if (Math.abs(b.sideSpin) < 0.08) b.sideSpin = 0;
 
       // Clean stop settle (immediately clears residual spin so next turn begins crisply!)
@@ -470,20 +488,42 @@ export function stepPoolPhysics(
             b.vx += jImp * nx;
             b.vy += jImp * ny;
 
-            // Subtle realistic collision-induced throw (strictly bounded by normal impulse
-            // so gentle touches never inject phantom sideways momentum!)
+            // Authentic Cut-Induced Throw (CIT) + Spin-Induced Throw (SIT) + Gear Spin Transfer!
+            // Right English (+sideSpin, CCW from above) has its front contact surface moving along -t
+            // (left of shot line), throwing the struck ball LEFT (-t) and gearing opposite Left English (-) onto it!
             const tx = -ny;
             const ty = nx;
-            const relTan = rvx * tx + rvy * ty;
-            const maxFrictionImp = jImp * 0.022;
-            const frictionImp = Math.max(
-              -maxFrictionImp,
-              Math.min(maxFrictionImp, relTan * 0.015),
+            const relLinearTan = rvx * tx + rvy * ty;
+            const combinedSideSpin = a.sideSpin + b.sideSpin;
+
+            // 1. Subtle Cut-Induced Throw (dissipates tangential slip cleanly, preserves zero-spin energy conservation)
+            const maxCitImp = jImp * 0.022;
+            const citImp = Math.max(
+              -maxCitImp,
+              Math.min(maxCitImp, relLinearTan * 0.015),
             );
-            a.vx += frictionImp * tx;
-            a.vy += frictionImp * ty;
-            b.vx -= frictionImp * tx;
-            b.vy -= frictionImp * ty;
+
+            // 2. Spin-Induced Throw (Right English throws object ball LEFT, Left English throws RIGHT; ~3–5 deg max)
+            const maxSitImp = jImp * 0.095;
+            const sitImp = Math.max(
+              -maxSitImp,
+              Math.min(maxSitImp, combinedSideSpin * 3.4 * Math.min(1, jImp / 320)),
+            );
+
+            const totalTanImp = citImp + sitImp;
+            a.vx += totalTanImp * tx;
+            a.vy += totalTanImp * ty;
+            b.vx -= totalTanImp * tx;
+            b.vy -= totalTanImp * ty;
+
+            // 3. Gear-Effect Spin Transfer: cue-ball English imparts opposite English onto the object ball
+            // (so the object ball curves slightly off its own cushion bounce!) and reduces cue side spin slightly
+            if (Math.abs(combinedSideSpin) > 0.25 && jImp > 45) {
+              const gearStrength = Math.min(1, jImp / 480);
+              const spinTransfer = combinedSideSpin * 0.36 * gearStrength;
+              a.sideSpin -= spinTransfer * 0.72;
+              b.sideSpin -= spinTransfer;
+            }
 
             // Note: Cue ball preserves its Follow/Draw `rollVx/rollVy` through impact
             // (for authentic Draw/Follow/Stun shots). Non-cue object balls transfer natural

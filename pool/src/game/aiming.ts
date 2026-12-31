@@ -83,12 +83,19 @@ export function computeAimPrediction(params: {
   const impactY = cue.y + dy * bestT;
 
   if (hitType === 'ball' && hitBall) {
-    // Line of centers from ghost-ball impact to object ball = exact object ball departure vector!
+    // Line of centers from ghost-ball impact to object ball = base object ball departure vector,
+    // biased accurately by Spin-Induced Throw (Right English throws object ball slightly LEFT!)
     const nx = hitBall.x - impactX;
     const ny = hitBall.y - impactY;
     const nLen = Math.max(1e-6, Math.hypot(nx, ny));
-    const ux = nx / nLen;
-    const uy = ny / nLen;
+    const baseUx = nx / nLen;
+    const baseUy = ny / nLen;
+
+    const throwRad = -spin.x * 0.078; // ~4.5 deg max throw matching physics SIT
+    const cosT = Math.cos(throwRad);
+    const sinT = Math.sin(throwRad);
+    const ux = baseUx * cosT - baseUy * sinT;
+    const uy = baseUx * sinT + baseUy * cosT;
 
     // Trace object ball departure line up to `guideLength`, stopping at rails, pockets, or another ball
     let objDist = guideLength;
@@ -124,9 +131,9 @@ export function computeAimPrediction(params: {
     const objectEndY = hitBall.y + uy * Math.max(18, objDist);
 
     // Cue ball tangent deflection (90 deg to line-of-centers), subtly biased by Follow/Draw spin!
-    const dot = dx * ux + dy * uy;
-    let tx = dx - dot * ux;
-    let ty = dy - dot * uy;
+    const dot = dx * baseUx + dy * baseUy;
+    let tx = dx - dot * baseUx;
+    let ty = dy - dot * baseUy;
     // Add visual hint of Follow (topspin pushes along original aim) or Draw (backspin pulls backward!)
     tx += dx * spin.y * 0.52;
     ty += dy * spin.y * 0.52;
@@ -153,12 +160,31 @@ export function computeAimPrediction(params: {
     };
   }
 
-  // Cushion reflection preview
+  // Cushion reflection preview — now bends live with Left/Right English & Follow/Draw spin!
+  let wallNx = 0;
+  let wallNy = 0;
+  if (impactX <= BALL_R + 1.2) wallNx = 1;
+  else if (impactX >= PLAY_W - BALL_R - 1.2) wallNx = -1;
+  if (impactY <= BALL_R + 1.2) wallNy = 1;
+  else if (impactY >= PLAY_H - BALL_R - 1.2) wallNy = -1;
+
+  const wLen = Math.hypot(wallNx, wallNy);
   let rdx = dx;
   let rdy = dy;
-  if (impactX <= BALL_R + 1 || impactX >= PLAY_W - BALL_R - 1) rdx = -rdx;
-  if (impactY <= BALL_R + 1 || impactY >= PLAY_H - BALL_R - 1) rdy = -rdy;
-  const bounceLen = Math.min(95, guideLength * 0.38);
+  if (wLen > 0.5) {
+    const nx = wallNx / wLen;
+    const ny = wallNy / wLen;
+    const tx = -ny;
+    const ty = nx;
+    const vn = dx * nx + dy * ny;
+    const vt = dx * tx + dy * ty;
+    const newVn = -vn * (1 + spin.y * 0.14);
+    const newVt = vt + -spin.x * 0.54;
+    const rLen = Math.max(1e-6, Math.hypot(newVn, newVt));
+    rdx = (nx * newVn + tx * newVt) / rLen;
+    rdy = (ny * newVn + ty * newVt) / rLen;
+  }
+  const bounceLen = Math.min(110, guideLength * 0.42) * (1 + spin.y * 0.18);
 
   return {
     hitType: 'rail',

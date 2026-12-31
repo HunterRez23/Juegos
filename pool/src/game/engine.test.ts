@@ -123,7 +123,78 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
     engBalls[0].y = 140;
     strikeCueBall(engBalls, -Math.PI / 2, 0.58, { x: 1.0, y: 0 });
     simulateUntilRest(engBalls, 450);
-    expect(engBalls[0].x).toBeGreaterThan(340);
+    expect(engBalls[0].x).toBeGreaterThan(365);
+
+    // 4. Topspin vs Backspin off cushion: topspin drives farther back off the rail than backspin
+    const topRailBalls = createRack('9ball').slice(0, 1);
+    topRailBalls[0].x = 300;
+    topRailBalls[0].y = 130;
+    strikeCueBall(topRailBalls, -Math.PI / 2, 0.52, { x: 0, y: 1.0 });
+    simulateUntilRest(topRailBalls, 450);
+
+    const drawRailBalls = createRack('9ball').slice(0, 1);
+    drawRailBalls[0].x = 300;
+    drawRailBalls[0].y = 130;
+    strikeCueBall(drawRailBalls, -Math.PI / 2, 0.52, { x: 0, y: -1.0 });
+    simulateUntilRest(drawRailBalls, 450);
+    expect(topRailBalls[0].y).toBeGreaterThan(drawRailBalls[0].y + 25);
+  });
+
+  it('produces realistic ball-to-ball Spin-Induced Throw, gear spin transfer, and spin aim previews', () => {
+    // 1. Straight-on hit with Right English (+1) throws object ball LEFT (-y) & imparts opposite Left English (-)
+    const rightEng = createRack('9ball').slice(0, 2);
+    rightEng[0].x = 260;
+    rightEng[0].y = 250;
+    rightEng[1].x = 400;
+    rightEng[1].y = 250;
+    strikeCueBall(rightEng, 0, 0.5, { x: 1.0, y: 0 });
+    const telR = createEmptyShotTelemetry();
+    for (let i = 0; i < 36; i += 1) {
+      stepPoolPhysics(rightEng, 1 / 60, telR);
+    }
+    expect(telR.firstContactBallId).toBe(1);
+    expect(rightEng[1].vy).toBeLessThan(-10); // Thrown LEFT (-y)
+    expect(rightEng[1].sideSpin).toBeLessThan(-1.5); // Opposite Left English transferred!
+
+    // 2. Straight-on hit with Left English (-1) throws object ball RIGHT (+y) & imparts Right English (+)
+    const leftEng = createRack('9ball').slice(0, 2);
+    leftEng[0].x = 260;
+    leftEng[0].y = 250;
+    leftEng[1].x = 400;
+    leftEng[1].y = 250;
+    strikeCueBall(leftEng, 0, 0.5, { x: -1.0, y: 0 });
+    const telL = createEmptyShotTelemetry();
+    for (let i = 0; i < 36; i += 1) {
+      stepPoolPhysics(leftEng, 1 / 60, telL);
+    }
+    expect(leftEng[1].vy).toBeGreaterThan(10); // Thrown RIGHT (+y)
+    expect(leftEng[1].sideSpin).toBeGreaterThan(1.5); // Opposite Right English transferred!
+
+    // 3. Aim guide bends cushion rebound right with Right English & tilts object-ball throw left
+    const aimBalls = createRack('9ball').slice(0, 2);
+    aimBalls[0].x = 300;
+    aimBalls[0].y = 200;
+    aimBalls[1].x = 480;
+    aimBalls[1].y = 200;
+    const railAim = computeAimPrediction({
+      balls: aimBalls,
+      angle: -Math.PI / 2,
+      spin: { x: 1.0, y: 0 },
+      legalTargetIds: [1],
+      guideLength: 400,
+    });
+    expect(railAim.hitType).toBe('rail');
+    expect(railAim.cueDeflectX!).toBeGreaterThan(railAim.impactX + 20);
+
+    const ballAim = computeAimPrediction({
+      balls: aimBalls,
+      angle: 0,
+      spin: { x: 1.0, y: 0 },
+      legalTargetIds: [1],
+      guideLength: 400,
+    });
+    expect(ballAim.hitType).toBe('ball');
+    expect(ballAim.objectEndY!).toBeLessThan(200 - 8);
   });
 
   it('drops straight shots cleanly into corner and side pockets', () => {
