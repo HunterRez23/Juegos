@@ -10,8 +10,6 @@ import {
   getTableTheme,
   POWERUP_META,
   PUCK_R,
-  TABLE_H,
-  TABLE_W,
 } from '../game/table';
 import {
   ArenaWorld,

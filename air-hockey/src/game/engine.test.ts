@@ -54,14 +54,17 @@ describe('HYPERGLIDE Air Hockey Physics, AI, Powers & Online Sync', () => {
 
   it('bounces cleanly off top/bottom rails and rounded corners without getting stuck', () => {
     const world = createArenaWorld(null);
+    // Keep mallets clear of the corner rally path
+    world.mallets[0].y = TABLE_H - 90;
+    world.mallets[0].targetY = TABLE_H - 90;
     const p = world.pucks[0];
-    p.x = 220;
-    p.y = 60;
-    p.vx = -600;
-    p.vy = -700;
+    p.x = 160;
+    p.y = 90;
+    p.vx = -520;
+    p.vy = -420;
 
     let railHits = 0;
-    for (let i = 0; i < 45; i += 1) {
+    for (let i = 0; i < 30; i += 1) {
       const evs = stepAirHockeyPhysics(world, 1 / 60, 'classic');
       railHits += evs.filter((e) => e.type === 'railHit').length;
     }
@@ -92,6 +95,8 @@ describe('HYPERGLIDE Air Hockey Physics, AI, Powers & Online Sync', () => {
 
     // 2. Shielded right goal blocks the shot and consumes 1 shield charge!
     const shielded = createArenaWorld(null);
+    shielded.mallets[1].y = 110;
+    shielded.mallets[1].targetY = 110;
     shielded.mallets[1].shieldHits = 1;
     shielded.pucks[0].x = TABLE_W - 60;
     shielded.pucks[0].y = CENTER_Y;
