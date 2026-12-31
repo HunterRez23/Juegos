@@ -161,6 +161,25 @@ describe('HYPERGLIDE Air Hockey Physics, AI, Powers & Online Sync', () => {
     }
     expect(aiStruck).toBe(true);
     expect(world.pucks[0].vx).toBeLessThan(-200);
+
+    // Easier Rookie tier moves noticeably slower & gentler than Pro on the same threat!
+    const rookieWorld = createArenaWorld(2);
+    const proWorld = createArenaWorld(2);
+    const rookieBrain = createAiBrain();
+    const proBrain = createAiBrain();
+    rookieWorld.pucks[0].x = CENTER_X + 180;
+    rookieWorld.pucks[0].y = 120;
+    proWorld.pucks[0].x = CENTER_X + 180;
+    proWorld.pucks[0].y = 120;
+    for (let i = 0; i < 18; i += 1) {
+      updateAiMallet(rookieWorld, rookieBrain, 'rookie', 1 / 60);
+      updateAiMallet(proWorld, proBrain, 'pro', 1 / 60);
+      stepAirHockeyPhysics(rookieWorld, 1 / 60, 'classic');
+      stepAirHockeyPhysics(proWorld, 1 / 60, 'classic');
+    }
+    const rookieMoved = Math.hypot(rookieWorld.mallets[1].x - (TABLE_W - 150), rookieWorld.mallets[1].y - CENTER_Y);
+    const proMoved = Math.hypot(proWorld.mallets[1].x - (TABLE_W - 150), proWorld.mallets[1].y - CENTER_Y);
+    expect(rookieMoved).toBeLessThan(proMoved * 0.65);
   });
 
   it('normalizes online room codes and packs clean sync snapshots', () => {

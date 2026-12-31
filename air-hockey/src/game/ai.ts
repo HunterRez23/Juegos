@@ -3,44 +3,82 @@ import { AiDifficulty, ArenaWorld, PuckState, Vec2 } from './types';
 
 interface AiConfig {
   maxSpeed: number;
+  attackSpeedScale: number;
   reactionSmoothing: number;
   aggression: number;
   aimErrorPx: number;
+  defenseErrorPx: number;
   predictSteps: number;
+  predictBanks: boolean;
+  snipeOpenCorner: boolean;
+  wakeUpX: number;
 }
 
 const AI_PROFILES: Record<AiDifficulty, AiConfig> = {
   rookie: {
-    maxSpeed: 540,
-    reactionSmoothing: 6.2,
-    aggression: 0.45,
-    aimErrorPx: 54,
-    predictSteps: 0.14,
+    maxSpeed: 310,
+    attackSpeedScale: 0.72,
+    reactionSmoothing: 3.2,
+    aggression: 0.34,
+    aimErrorPx: 95,
+    defenseErrorPx: 46,
+    predictSteps: 0.05,
+    predictBanks: false,
+    snipeOpenCorner: false,
+    wakeUpX: CENTER_X - 55,
   },
   club: {
-    maxSpeed: 840,
-    reactionSmoothing: 9.5,
-    aggression: 0.68,
-    aimErrorPx: 28,
-    predictSteps: 0.24,
+    maxSpeed: 520,
+    attackSpeedScale: 0.84,
+    reactionSmoothing: 5.6,
+    aggression: 0.56,
+    aimErrorPx: 54,
+    defenseErrorPx: 24,
+    predictSteps: 0.12,
+    predictBanks: false,
+    snipeOpenCorner: false,
+    wakeUpX: CENTER_X - 180,
   },
   pro: {
-    maxSpeed: 1180,
-    reactionSmoothing: 13.5,
-    aggression: 0.86,
-    aimErrorPx: 14,
-    predictSteps: 0.34,
+    maxSpeed: 980,
+    attackSpeedScale: 0.96,
+    reactionSmoothing: 11.5,
+    aggression: 0.84,
+    aimErrorPx: 16,
+    defenseErrorPx: 6,
+    predictSteps: 0.32,
+    predictBanks: true,
+    snipeOpenCorner: true,
+    wakeUpX: 0,
   },
   champion: {
-    maxSpeed: 1480,
-    reactionSmoothing: 18.0,
+    maxSpeed: 1440,
+    attackSpeedScale: 1.0,
+    reactionSmoothing: 17.5,
     aggression: 0.96,
     aimErrorPx: 6,
+    defenseErrorPx: 0,
     predictSteps: 0.44,
+    predictBanks: true,
+    snipeOpenCorner: true,
+    wakeUpX: 0,
   },
 };
 
-function predictPuckAtX(puck: PuckState, targetX: number, maxLookaheadSec: number): Vec2 {
+function predictPuckAtX(
+  puck: PuckState,
+  targetX: number,
+  maxLookaheadSec: number,
+  predictBanks: boolean,
+): Vec2 {
+  if (!predictBanks) {
+    // Easier tiers don't calculate wall rebounds — they track raw puck position with tiny lead!
+    const tLead = Math.min(maxLookaheadSec, 0.08);
+    return {
+      x: targetX,
+      y: Math.max(PUCK_R, Math.min(TABLE_H - PUCK_R, puck.y + puck.vy * tLead)),
+    };
+  }
   if (Math.abs(puck.vx) < 25) return { x: puck.x, y: puck.y };
   const t = (targetX - puck.x) / puck.vx;
   if (t <= 0 || t > maxLookaheadSec) {
@@ -83,6 +121,7 @@ export interface AiBrainState {
   smoothTargetX: number;
   smoothTargetY: number;
   aimBiasSign: number;
+  defenseOffset: number;
   biasTimer: number;
 }
 
@@ -91,6 +130,7 @@ export function createAiBrain(): AiBrainState {
     smoothTargetX: TABLE_W - 140,
     smoothTargetY: CENTER_Y,
     aimBiasSign: 1,
+    defenseOffset: 0,
     biasTimer: 1.5,
   };
 }
@@ -111,49 +151,53 @@ export function updateAiMallet(
   const cfg = AI_PROFILES[difficulty];
   brain.biasTimer -= dt;
   if (brain.biasTimer <= 0) {
-    brain.biasTimer = 1.1 + Math.random() * 1.4;
+    brain.biasTimer = 1.2 + Math.random() * 1.5;
     brain.aimBiasSign = Math.random() < 0.5 ? 1 : -1;
+    brain.defenseOffset = (Math.random() * 2 - 1) * cfg.defenseErrorPx;
   }
 
   const defendX = TABLE_W - 108;
-  const puckInAiHalf = puck.x > CENTER_X - 18;
-  const puckMovingTowardAi = puck.vx > 35;
+  const puckInAiHalf = puck.x > CENTER_X - 14;
+  const puckMovingTowardAi = puck.vx > 35 && puck.x >= cfg.wakeUpX;
 
   let desiredX = defendX;
   let desiredY = CENTER_Y;
+  let isAttacking = false;
 
   if (!puckInAiHalf) {
-    // Puck is in player's half: guard the goal crease intelligently based on incoming trajectory
+    // Puck is in player's half: easier tiers react later and leave natural defensive openings
     if (puckMovingTowardAi) {
-      const pred = predictPuckAtX(puck, defendX - 35, cfg.predictSteps * 1.6);
+      const pred = predictPuckAtX(puck, defendX - 35, cfg.predictSteps * 1.6, cfg.predictBanks);
       desiredX = defendX - 16;
       desiredY = Math.max(
-        CENTER_Y - GOAL_HALF_H - 22,
-        Math.min(CENTER_Y + GOAL_HALF_H + 22, pred.y),
+        CENTER_Y - GOAL_HALF_H - 18,
+        Math.min(CENTER_Y + GOAL_HALF_H + 18, pred.y + brain.defenseOffset),
       );
     } else {
-      // Relax slightly forward toward ready stance tracking puck Y gently
-      desiredX = TABLE_W - 155;
-      desiredY = CENTER_Y + (puck.y - CENTER_Y) * 0.48;
+      // Relaxed ready stance with mild off-center drift on easier tiers
+      desiredX = TABLE_W - 150;
+      const trackRatio = cfg.predictBanks ? 0.46 : 0.25;
+      desiredY = CENTER_Y + (puck.y - CENTER_Y) * trackRatio + brain.defenseOffset * 0.6;
     }
   } else {
-    // Puck is in AI's half! Decide whether to defend, clear around corner, or strike cleanly toward P1 goal!
+    // Puck is in AI's half! Decide whether to defend, clear around corner, or strike toward P1 goal
     const puckBehindMallet = puck.x > ai.x + 12;
 
     if (puckBehindMallet) {
-      // Never hit puck into own goal! Loop quickly around above/below the puck to get goal-side first!
+      // Never hit puck into own goal! Loop around above/below the puck to get goal-side first
       desiredX = Math.min(TABLE_W - ai.radius - 10, puck.x + 56);
       const goAbove = puck.y > CENTER_Y;
       desiredY = goAbove
         ? Math.max(ai.radius + 14, puck.y - 72)
         : Math.min(TABLE_H - ai.radius - 14, puck.y + 72);
     } else {
-      // Attack! Line up slightly behind puck along line toward an open corner of Player 1's goal
+      // Attack! Pro/Champion aim for the open corner; Rookie/Club hit more predictably toward center
       const p1 = world.mallets[0];
-      const targetCornerY =
-        p1.y < CENTER_Y
+      const targetCornerY = cfg.snipeOpenCorner
+        ? p1.y < CENTER_Y
           ? CENTER_Y + GOAL_HALF_H * 0.56
-          : CENTER_Y - GOAL_HALF_H * 0.56;
+          : CENTER_Y - GOAL_HALF_H * 0.56
+        : CENTER_Y;
       const aimY = targetCornerY + brain.aimBiasSign * cfg.aimErrorPx;
 
       const leadT = Math.min(0.11, cfg.predictSteps * 0.35);
@@ -170,18 +214,17 @@ export function updateAiMallet(
       const alignedBehind = ai.x > px + 6 && Math.abs(ai.y - py) < 76;
 
       if (alignedBehind && distToPuck < 165 * cfg.aggression + 65) {
-        // Punch forward cleanly THROUGH the puck toward Player 1's goal!
+        isAttacking = true;
         desiredX = px + ux * 58;
         desiredY = py + uy * 58;
       } else {
-        // Approach strike pocket slightly behind the puck
         desiredX = px - ux * 44;
         desiredY = py - uy * 44;
       }
     }
   }
 
-  // Smooth & speed-limit the AI's target so it feels physical and fair (no teleporting!)
+  // Smooth & speed-limit the AI's target so easier tiers feel genuinely approachable and human
   const alpha = 1 - Math.exp(-cfg.reactionSmoothing * dt);
   brain.smoothTargetX += (desiredX - brain.smoothTargetX) * alpha;
   brain.smoothTargetY += (desiredY - brain.smoothTargetY) * alpha;
@@ -189,7 +232,8 @@ export function updateAiMallet(
   const dx = brain.smoothTargetX - ai.x;
   const dy = brain.smoothTargetY - ai.y;
   const dist = Math.hypot(dx, dy);
-  const speedCap = ai.freezeTimer > 0 ? cfg.maxSpeed * 0.42 : cfg.maxSpeed;
+  const baseCap = isAttacking ? cfg.maxSpeed * cfg.attackSpeedScale : cfg.maxSpeed;
+  const speedCap = ai.freezeTimer > 0 ? baseCap * 0.42 : baseCap;
   const maxStep = speedCap * dt;
 
   if (dist > maxStep && dist > 1e-5) {
