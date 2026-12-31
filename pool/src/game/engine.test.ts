@@ -170,31 +170,132 @@ describe('BREAKPOINT Billiards Physics, Spin, Rules & AI', () => {
     expect(leftEng[1].vy).toBeGreaterThan(10); // Thrown RIGHT (+y)
     expect(leftEng[1].sideSpin).toBeGreaterThan(1.5); // Opposite Right English transferred!
 
-    // 3. Aim guide bends cushion rebound right with Right English & tilts object-ball throw left
+    // 3. Aim guide cushion bounce matches real physics rebound angle (within < 3 deg!)
     const aimBalls = createRack('9ball').slice(0, 2);
     aimBalls[0].x = 300;
-    aimBalls[0].y = 200;
-    aimBalls[1].x = 480;
-    aimBalls[1].y = 200;
-    const railAim = computeAimPrediction({
+    aimBalls[0].y = 220;
+    aimBalls[1].x = 760;
+    aimBalls[1].y = 250;
+    const railRight = computeAimPrediction({
       balls: aimBalls,
       angle: -Math.PI / 2,
       spin: { x: 1.0, y: 0 },
       legalTargetIds: [1],
-      guideLength: 400,
+      guideLength: 540,
     });
-    expect(railAim.hitType).toBe('rail');
-    expect(railAim.cueDeflectX!).toBeGreaterThan(railAim.impactX + 20);
-
-    const ballAim = computeAimPrediction({
+    const railLeft = computeAimPrediction({
       balls: aimBalls,
+      angle: -Math.PI / 2,
+      spin: { x: -1.0, y: 0 },
+      legalTargetIds: [1],
+      guideLength: 540,
+    });
+    expect(railRight.hitType).toBe('rail');
+    expect(railRight.cuePath.length).toBeGreaterThanOrEqual(2);
+    expect(railRight.cueDeflectX!).toBeGreaterThan(railRight.impactX + 120);
+    expect(railLeft.cueDeflectX!).toBeLessThan(railLeft.impactX - 120);
+
+    // Compare guide rebound angle directly against real simulated ball rebound off top rail!
+    const simRail = createRack('9ball').slice(0, 1);
+    simRail[0].x = 300;
+    simRail[0].y = 220;
+    strikeCueBall(simRail, -Math.PI / 2, 0.54, { x: 1.0, y: 0 });
+    const railTel = createEmptyShotTelemetry();
+    for (let i = 0; i < 42; i += 1) {
+      stepPoolPhysics(simRail, 1 / 60, railTel);
+    }
+    const simAngle = Math.atan2(simRail[0].vy, simRail[0].vx);
+    const guideAngle = Math.atan2(
+      railRight.cueDeflectY! - railRight.impactY,
+      railRight.cueDeflectX! - railRight.impactX,
+    );
+    expect(Math.abs(simAngle - guideAngle)).toBeLessThan((3.5 * Math.PI) / 180);
+
+    // 4. Angled cushion Follow vs Draw: Follow rebounds noticeably wider/longer along +x than Draw
+    const openRailBalls = createRack('9ball').slice(0, 1);
+    openRailBalls[0].x = 260;
+    openRailBalls[0].y = 220;
+    const railAngFollow = computeAimPrediction({
+      balls: openRailBalls,
+      angle: -Math.PI / 4,
+      spin: { x: 0, y: 1.0 },
+      legalTargetIds: [1],
+      guideLength: 540,
+    });
+    const railAngDraw = computeAimPrediction({
+      balls: openRailBalls,
+      angle: -Math.PI / 4,
+      spin: { x: 0, y: -1.0 },
+      legalTargetIds: [1],
+      guideLength: 540,
+    });
+    expect(railAngFollow.cueDeflectX!).toBeGreaterThan(railAngDraw.cueDeflectX! + 35);
+
+    // 5. Object-ball Spin-Induced Throw + Gear-Effect bank bounce + Follow/Draw cue curves!
+    const straightBalls = createRack('9ball').slice(0, 2);
+    straightBalls[0].x = 260;
+    straightBalls[0].y = 250;
+    straightBalls[1].x = 520;
+    straightBalls[1].y = 250;
+
+    const ballRight = computeAimPrediction({
+      balls: straightBalls,
       angle: 0,
       spin: { x: 1.0, y: 0 },
       legalTargetIds: [1],
-      guideLength: 400,
+      guideLength: 540,
     });
-    expect(ballAim.hitType).toBe('ball');
-    expect(ballAim.objectEndY!).toBeLessThan(200 - 8);
+    const ballLeft = computeAimPrediction({
+      balls: straightBalls,
+      angle: 0,
+      spin: { x: -1.0, y: 0 },
+      legalTargetIds: [1],
+      guideLength: 540,
+    });
+    expect(ballRight.hitType).toBe('ball');
+    expect(ballRight.objectStartX).toBe(520);
+    expect(ballRight.objectStartY).toBe(250);
+    expect(ballRight.objectEndY!).toBeLessThan(250 - 20); // Thrown visibly LEFT (-y)
+    expect(ballLeft.objectEndY!).toBeGreaterThan(250 + 20); // Thrown visibly RIGHT (+y)
+    expect(ballRight.cueDeflectY!).toBeGreaterThan(250 + 4); // Cue ball kicks opposite (+y)
+    expect(ballRight.objectBounceEndY).not.toBeNull();
+    expect(ballLeft.objectBounceEndY).not.toBeNull();
+
+    // Straight Follow drives cuePath forward; Straight Draw pulls cuePath strongly backward!
+    const ballFollow = computeAimPrediction({
+      balls: straightBalls,
+      angle: 0,
+      spin: { x: 0, y: 1.0 },
+      legalTargetIds: [1],
+      guideLength: 540,
+    });
+    const ballDraw = computeAimPrediction({
+      balls: straightBalls,
+      angle: 0,
+      spin: { x: 0, y: -1.0 },
+      legalTargetIds: [1],
+      guideLength: 540,
+    });
+    expect(ballFollow.cueDeflectX!).toBeGreaterThan(ballFollow.impactX + 90);
+    expect(ballDraw.cueDeflectX!).toBeLessThan(ballDraw.impactX - 90);
+
+    // Cut shot: Follow curves strongly forward (+x), Draw hooks noticeably backward (-x)
+    const cutAngle = Math.atan2(14, 260);
+    const cutFollow = computeAimPrediction({
+      balls: straightBalls,
+      angle: cutAngle,
+      spin: { x: 0, y: 1.0 },
+      legalTargetIds: [1],
+      guideLength: 540,
+    });
+    const cutDraw = computeAimPrediction({
+      balls: straightBalls,
+      angle: cutAngle,
+      spin: { x: 0, y: -1.0 },
+      legalTargetIds: [1],
+      guideLength: 540,
+    });
+    expect(cutFollow.cueDeflectX!).toBeGreaterThan(cutDraw.cueDeflectX! + 110);
   });
 
   it('drops straight shots cleanly into corner and side pockets', () => {

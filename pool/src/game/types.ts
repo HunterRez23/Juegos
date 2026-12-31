@@ -133,10 +133,16 @@ export interface AimPrediction {
   impactX: number;
   impactY: number;
   targetBallId: number | null;
+  objectStartX: number | null;
+  objectStartY: number | null;
   objectEndX: number | null;
   objectEndY: number | null;
+  objectBounceEndX: number | null;
+  objectBounceEndY: number | null;
+  cuePath: Vec2[];
   cueDeflectX: number | null;
   cueDeflectY: number | null;
+  hasSpinEffect: boolean;
   isIllegalTarget: boolean;
   aimedPocketId: number | null;
 }

@@ -19,9 +19,24 @@ import {
 
 export const MAX_SHOT_SPEED = 2420; // Explosive tournament break speed (px/s)
 const SUBSTEPS = 12; // 720 Hz sub-stepped rigid body solver (zero tunneling!)
-const BALL_RESTITUTION = 0.965; // Authentic Aramith phenolic resin elasticity
-const RAIL_RESTITUTION = 0.845; // Lively K-66 tournament rubber cushions
+export const BALL_RESTITUTION = 0.965; // Authentic Aramith phenolic resin elasticity
+export const RAIL_RESTITUTION = 0.845; // Lively K-66 tournament rubber cushions
 const STOP_SPEED_THRESHOLD = 3.6;
+
+// Shared spin & cloth constants imported by aiming.ts so the live guide matches real physics!
+export const SLIDE_ACCEL = 300;
+export const FOLLOW_SPIN_FACTOR = 1.55;
+export const DRAW_SPIN_FACTOR = 1.75;
+export const SIDE_SPIN_STRIKE_SCALE = 18.5;
+export const SIDE_SPIN_DECAY_RATE = 0.42;
+export const RAIL_ENGLISH_KICK_COEFF = 28.0;
+export const RAIL_MAX_ENGLISH_RATIO = 0.72;
+export const RAIL_SIDE_SPIN_RETENTION = 0.64;
+export const CIT_MAX_RATIO = 0.022;
+export const CIT_SLIP_COEFF = 0.015;
+export const SIT_MAX_RATIO = 0.11;
+export const SIT_SPIN_COEFF = 5.6;
+export const GEAR_SPIN_TRANSFER_RATIO = 0.44;
 
 function createBall(id: number, x: number, y: number): BallState {
   const tiltAxisX = Math.sin(id * 2.1);
@@ -141,12 +156,12 @@ export function strikeCueBall(
 
   // Center hit (spin.y = 0) starts sliding (roll = 0) and naturally grips into true roll;
   // Positive spin.y overspins forward (Follow); negative spin.y spins backwards (Draw).
-  const spinFactor = spin.y >= 0 ? spin.y * 1.55 : spin.y * 1.75;
+  const spinFactor = spin.y >= 0 ? spin.y * FOLLOW_SPIN_FACTOR : spin.y * DRAW_SPIN_FACTOR;
   cue.rollVx = dx * speed * spinFactor;
   cue.rollVy = dy * speed * spinFactor;
 
   // Left/right english scales cleanly with shot speed (rich tournament range)
-  cue.sideSpin = spin.x * Math.min(1.35, speed / 1200) * 18.5;
+  cue.sideSpin = spin.x * Math.min(1.35, speed / 1200) * SIDE_SPIN_STRIKE_SCALE;
 
   return { type: 'cue', intensity: clampedPower };
 }
@@ -269,24 +284,30 @@ function resolveBallRails(b: BallState, telemetry: ShotTelemetry): number {
         const impactScale = Math.min(1, impactSpeed / 220);
 
         // Running vs reverse English tangential kick (capped safely to prevent energy blowups on soft touches)
-        const rawEnglishKick = -b.sideSpin * 26.5 * impactScale;
-        const maxEnglishKick = Math.max(impactSpeed * 0.68, 120);
+        const rawEnglishKick = -b.sideSpin * RAIL_ENGLISH_KICK_COEFF * impactScale;
+        const maxEnglishKick = Math.max(impactSpeed * RAIL_MAX_ENGLISH_RATIO, 130);
         const englishKick = Math.max(
           -maxEnglishKick,
           Math.min(maxEnglishKick, rawEnglishKick),
         );
 
-        // Excess topspin (Follow) drives slightly livelier off the cushion;
-        // excess backspin (Draw) bites into the rail and checks/shortens the rebound!
+        // Excess topspin (Follow) drives livelier & wider off an angled cushion;
+        // excess backspin (Draw) bites into the rubber and checks/shortens the rebound!
         const incomingRollN = b.rollVx * nx + b.rollVy * ny;
         const excessTopSpin = -(incomingRollN - vn); // >0 = topspin into rail, <0 = backspin
         const spinReboundBias = Math.max(
           -0.16,
           Math.min(0.12, excessTopSpin / Math.max(420, impactSpeed * 2.2) * 0.14),
         );
+        const rollVt = b.rollVx * tx + b.rollVy * ty;
+        const maxRollTanKick = impactSpeed * 0.22;
+        const rollTanKick = Math.max(
+          -maxRollTanKick,
+          Math.min(maxRollTanKick, (rollVt - vt) * 0.14),
+        );
 
         const newVn = impactSpeed * (RAIL_RESTITUTION + spinReboundBias);
-        const newVt = vt * 0.96 + englishKick;
+        const newVt = vt * 0.96 + englishKick + rollTanKick;
 
         b.vx = nx * newVn + tx * newVt;
         b.vy = ny * newVn + ty * newVt;
@@ -294,14 +315,13 @@ function resolveBallRails(b: BallState, telemetry: ShotTelemetry): number {
         // CRITICAL: Reflect the rail-normal component of rolling spin cleanly along the rebound!
         // Real cushion noses strike at 63.5% ball height, naturally reversing roll along the bounce
         // instead of leaving huge reverse backspin that would boomerang the ball back to the rail.
-        const rollVt = b.rollVx * tx + b.rollVy * ty;
         const newRollVn = newVn * 0.88;
         const newRollVt = rollVt * 0.78 + newVt * 0.22;
         b.rollVx = nx * newRollVn + tx * newRollVt;
         b.rollVy = ny * newRollVn + ty * newRollVt;
 
         // Side spin is partially absorbed by the cushion rubber, leaving plenty for 2-rail routes
-        b.sideSpin *= 0.62;
+        b.sideSpin *= RAIL_SIDE_SPIN_RETENTION;
 
         telemetry.anyRailHit = true;
         if (telemetry.firstContactBallId !== null) {
@@ -374,8 +394,7 @@ export function stepPoolPhysics(
       const slipMag = Math.hypot(slipX, slipY);
 
       if (slipMag > 1.5) {
-        const slideAccel = 300;
-        const maxDeltaV = slideAccel * subDt;
+        const maxDeltaV = SLIDE_ACCEL * subDt;
         const dvMag = Math.min(maxDeltaV, slipMag / 3.5);
         const nx = slipX / slipMag;
         const ny = slipY / slipMag;
@@ -400,7 +419,7 @@ export function stepPoolPhysics(
       }
 
       // Realistic slow felt decay of Z-axis side spin (english carries cleanly to distant rails)
-      b.sideSpin *= Math.exp(-0.78 * subDt);
+      b.sideSpin *= Math.exp(-SIDE_SPIN_DECAY_RATE * subDt);
       if (Math.abs(b.sideSpin) < 0.08) b.sideSpin = 0;
 
       // Clean stop settle (immediately clears residual spin so next turn begins crisply!)
@@ -497,17 +516,17 @@ export function stepPoolPhysics(
             const combinedSideSpin = a.sideSpin + b.sideSpin;
 
             // 1. Subtle Cut-Induced Throw (dissipates tangential slip cleanly, preserves zero-spin energy conservation)
-            const maxCitImp = jImp * 0.022;
+            const maxCitImp = jImp * CIT_MAX_RATIO;
             const citImp = Math.max(
               -maxCitImp,
-              Math.min(maxCitImp, relLinearTan * 0.015),
+              Math.min(maxCitImp, relLinearTan * CIT_SLIP_COEFF),
             );
 
-            // 2. Spin-Induced Throw (Right English throws object ball LEFT, Left English throws RIGHT; ~3–5 deg max)
-            const maxSitImp = jImp * 0.095;
+            // 2. Spin-Induced Throw (Right English throws object ball LEFT, Left English throws RIGHT; ~5–6 deg max)
+            const maxSitImp = jImp * SIT_MAX_RATIO;
             const sitImp = Math.max(
               -maxSitImp,
-              Math.min(maxSitImp, combinedSideSpin * 3.4 * Math.min(1, jImp / 320)),
+              Math.min(maxSitImp, combinedSideSpin * SIT_SPIN_COEFF * Math.min(1, jImp / 320)),
             );
 
             const totalTanImp = citImp + sitImp;
@@ -520,7 +539,7 @@ export function stepPoolPhysics(
             // (so the object ball curves slightly off its own cushion bounce!) and reduces cue side spin slightly
             if (Math.abs(combinedSideSpin) > 0.25 && jImp > 45) {
               const gearStrength = Math.min(1, jImp / 480);
-              const spinTransfer = combinedSideSpin * 0.36 * gearStrength;
+              const spinTransfer = combinedSideSpin * GEAR_SPIN_TRANSFER_RATIO * gearStrength;
               a.sideSpin -= spinTransfer * 0.72;
               b.sideSpin -= spinTransfer;
             }

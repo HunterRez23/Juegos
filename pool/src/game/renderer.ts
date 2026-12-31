@@ -1173,36 +1173,53 @@ export class PoolRenderer {
 
     if (
       guide.hitType === 'ball' &&
+      guide.objectStartX !== null &&
+      guide.objectStartY !== null &&
       guide.objectEndX !== null &&
       guide.objectEndY !== null &&
       guide.targetBallId !== null &&
       !isFoul
     ) {
-      const maxLen = level === 'short' ? 115 : 600;
-      const sx = guide.impactX;
-      const sy = guide.impactY;
+      const maxLen = level === 'short' ? 125 : 600;
+      const sx = guide.objectStartX;
+      const sy = guide.objectStartY;
       const ox = guide.objectEndX;
       const oy = guide.objectEndY;
       const dx = ox - sx;
       const dy = oy - sy;
       const totalD = Math.hypot(dx, dy);
       if (totalD > 1) {
-        const startRatio = Math.min(0.95, (BALL_R * 2) / totalD);
-        const startX = sx + dx * startRatio;
-        const startY = sy + dy * startRatio;
-        const rem = Math.max(0, totalD - BALL_R * 2);
-        const drawD = Math.min(rem, maxLen);
-        const endX = startX + (dx / totalD) * drawD;
-        const endY = startY + (dy / totalD) * drawD;
+        const drawD = Math.min(totalD, maxLen);
+        const endX = sx + (dx / totalD) * drawD;
+        const endY = sy + (dy / totalD) * drawD;
 
         ctx.strokeStyle = isPot
           ? 'rgba(52, 211, 153, 0.96)'
-          : 'rgba(255, 255, 255, 0.88)';
-        ctx.lineWidth = isPot ? 2.6 : 2.1;
+          : 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = isPot ? 2.6 : 2.2;
         ctx.beginPath();
-        ctx.moveTo(startX, startY);
+        ctx.moveTo(sx, sy);
         ctx.lineTo(endX, endY);
         ctx.stroke();
+
+        // Object ball post-rail bank bounce (reflects Gear-Effect spin transfer off rails!)
+        if (
+          level !== 'short' &&
+          guide.objectBounceEndX !== null &&
+          guide.objectBounceEndY !== null &&
+          drawD >= totalD - 0.5
+        ) {
+          ctx.strokeStyle = guide.hasSpinEffect
+            ? 'rgba(253, 224, 71, 0.78)'
+            : 'rgba(255, 255, 255, 0.58)';
+          ctx.lineWidth = 1.9;
+          ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          ctx.moveTo(endX, endY);
+          ctx.lineTo(guide.objectBounceEndX, guide.objectBounceEndY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
 
         if (isPot && guide.aimedPocketId !== null) {
           const p = POCKETS[guide.aimedPocketId];
@@ -1215,13 +1232,55 @@ export class PoolRenderer {
       }
     }
 
-    if (guide.cueDeflectX !== null && guide.cueDeflectY !== null && !isFoul) {
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.6)';
-      ctx.lineWidth = 1.7;
+    if (guide.cuePath.length >= 2 && !isFoul) {
+      const pts = guide.cuePath;
+      const spinTint = guide.hasSpinEffect
+        ? 'rgba(34, 211, 238, 0.96)'
+        : 'rgba(125, 211, 252, 0.76)';
+
+      // Subtle dark contrast backing so straight Follow/Draw stays unmistakable over white aim lines
+      ctx.strokeStyle = 'rgba(6, 13, 22, 0.52)';
+      ctx.lineWidth = 4.2;
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(guide.impactX, guide.impactY);
-      ctx.lineTo(guide.cueDeflectX, guide.cueDeflectY);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
       ctx.stroke();
+
+      ctx.strokeStyle = spinTint;
+      ctx.lineWidth = guide.hasSpinEffect ? 2.4 : 1.9;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.stroke();
+
+      // Crisp directional arrowhead at tip of cue-ball path (shows Follow/Draw/English clearly!)
+      const endPt = pts[pts.length - 1];
+      const prevPt = pts[pts.length - 2];
+      const adx = endPt.x - prevPt.x;
+      const ady = endPt.y - prevPt.y;
+      const aLen = Math.hypot(adx, ady);
+      if (aLen > 2) {
+        const ang = Math.atan2(ady, adx);
+        const headLen = guide.hasSpinEffect ? 9.5 : 7.5;
+        ctx.fillStyle = spinTint;
+        ctx.beginPath();
+        ctx.moveTo(endPt.x + Math.cos(ang) * 2.5, endPt.y + Math.sin(ang) * 2.5);
+        ctx.lineTo(
+          endPt.x - Math.cos(ang - 0.46) * headLen,
+          endPt.y - Math.sin(ang - 0.46) * headLen,
+        );
+        ctx.lineTo(
+          endPt.x - Math.cos(ang + 0.46) * headLen,
+          endPt.y - Math.sin(ang + 0.46) * headLen,
+        );
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
     ctx.restore();

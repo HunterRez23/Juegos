@@ -172,7 +172,9 @@ export class PoolScene3D {
   // 3D Aiming Beams (real 3D cylinders instead of 1px WebGL lines!) & 3D Glass Ghost Ball
   private aimCueBeam!: THREE.Mesh;
   private aimObjBeam!: THREE.Mesh;
-  private aimDeflectBeam!: THREE.Mesh;
+  private aimObjBounceBeam!: THREE.Mesh;
+  private aimCuePathBeams: THREE.Mesh[] = [];
+  private aimCueArrowMesh!: THREE.Mesh;
   private ghostBallMesh!: THREE.Mesh;
   private ghostRing!: THREE.Mesh;
   private ghostCrossGroup!: THREE.Group;
@@ -2609,7 +2611,25 @@ export class PoolScene3D {
 
     this.aimCueBeam = makeBeam(0.0028, 0xf8fafc, 0.85);
     this.aimObjBeam = makeBeam(0.0031, 0x34d399, 0.92);
-    this.aimDeflectBeam = makeBeam(0.0022, 0x7dd3fc, 0.62);
+    this.aimObjBounceBeam = makeBeam(0.0025, 0xfde047, 0.78);
+    this.aimCuePathBeams = [];
+    for (let i = 0; i < 14; i += 1) {
+      this.aimCuePathBeams.push(makeBeam(0.0028, 0x38bdf8, 0.9));
+    }
+
+    const arrowGeo = new THREE.ConeGeometry(0.0085, 0.026, 10);
+    arrowGeo.rotateX(Math.PI / 2); // Tip aligned along +Z so lookAt() points straight forward
+    this.aimCueArrowMesh = new THREE.Mesh(
+      arrowGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: false,
+      }),
+    );
+    this.aimCueArrowMesh.visible = false;
+    this.scene.add(this.aimCueArrowMesh);
 
     // Translucent 3D Frosted Glass Ghost-Ball Sphere at exact contact point!
     this.ghostBallMesh = new THREE.Mesh(
@@ -2941,19 +2961,20 @@ export class PoolScene3D {
 
       if (
         guide.hitType === 'ball' &&
+        guide.objectStartX !== null &&
+        guide.objectStartY !== null &&
         guide.objectEndX !== null &&
         guide.objectEndY !== null &&
         !isFoul
       ) {
-        const maxLen = cue.aimGuideLevel === 'short' ? 120 : 620;
-        const dx = guide.objectEndX - guide.impactX;
-        const dy = guide.objectEndY - guide.impactY;
+        const maxLen = cue.aimGuideLevel === 'short' ? 125 : 620;
+        const sx = guide.objectStartX;
+        const sy = guide.objectStartY;
+        const dx = guide.objectEndX - sx;
+        const dy = guide.objectEndY - sy;
         const totalD = Math.hypot(dx, dy);
         if (totalD > 1) {
-          const startRatio = Math.min(0.95, (BALL_R * 2) / totalD);
-          const sx = guide.impactX + dx * startRatio;
-          const sy = guide.impactY + dy * startRatio;
-          const drawD = Math.min(Math.max(0, totalD - BALL_R * 2), maxLen);
+          const drawD = Math.min(totalD, maxLen);
           const ex = sx + (dx / totalD) * drawD;
           const ey = sy + (dy / totalD) * drawD;
 
@@ -2965,26 +2986,82 @@ export class PoolScene3D {
             slateToWorld(sx, sy, beamY),
             slateToWorld(ex, ey, beamY),
           );
+
+          // Object ball post-rail bank bounce (Gear-Effect spin transfer off rails!)
+          if (
+            cue.aimGuideLevel !== 'short' &&
+            guide.objectBounceEndX !== null &&
+            guide.objectBounceEndY !== null &&
+            drawD >= totalD - 0.5
+          ) {
+            (this.aimObjBounceBeam.material as THREE.MeshBasicMaterial).color.setHex(
+              guide.hasSpinEffect ? 0xfde047 : 0xe2e8f0,
+            );
+            this.placeBeam(
+              this.aimObjBounceBeam,
+              slateToWorld(ex, ey, beamY),
+              slateToWorld(guide.objectBounceEndX, guide.objectBounceEndY, beamY),
+            );
+          } else {
+            this.aimObjBounceBeam.visible = false;
+          }
         } else {
           this.aimObjBeam.visible = false;
+          this.aimObjBounceBeam.visible = false;
         }
       } else {
         this.aimObjBeam.visible = false;
+        this.aimObjBounceBeam.visible = false;
       }
 
-      if (guide.cueDeflectX !== null && guide.cueDeflectY !== null && !isFoul) {
-        this.placeBeam(
-          this.aimDeflectBeam,
-          slateToWorld(guide.impactX, guide.impactY, beamY),
-          slateToWorld(guide.cueDeflectX, guide.cueDeflectY, beamY),
-        );
+      // Render curved post-contact cue path (lifted cleanly above white aim beam so Follow/Draw is NEVER hidden!)
+      const cuePathY = beamY + 0.0042;
+      const cuePathColor = guide.hasSpinEffect ? 0x22d3ee : 0x7dd3fc;
+      const cuePathOpacity = guide.hasSpinEffect ? 0.94 : 0.72;
+      const pts = !isFoul ? guide.cuePath : [];
+      const segCount = Math.min(this.aimCuePathBeams.length, Math.max(0, pts.length - 1));
+      for (let i = 0; i < this.aimCuePathBeams.length; i += 1) {
+        const beam = this.aimCuePathBeams[i];
+        if (i < segCount) {
+          const mat = beam.material as THREE.MeshBasicMaterial;
+          mat.color.setHex(cuePathColor);
+          mat.opacity = cuePathOpacity;
+          this.placeBeam(
+            beam,
+            slateToWorld(pts[i].x, pts[i].y, cuePathY),
+            slateToWorld(pts[i + 1].x, pts[i + 1].y, cuePathY),
+          );
+        } else {
+          beam.visible = false;
+        }
+      }
+
+      if (segCount > 0) {
+        const endW = slateToWorld(pts[segCount].x, pts[segCount].y, cuePathY + 0.0005);
+        const prevW = slateToWorld(pts[segCount - 1].x, pts[segCount - 1].y, cuePathY + 0.0005);
+        const dirW = endW.clone().sub(prevW);
+        if (dirW.lengthSq() > 1e-6) {
+          dirW.normalize();
+          const arrowMat = this.aimCueArrowMesh.material as THREE.MeshBasicMaterial;
+          arrowMat.color.setHex(cuePathColor);
+          arrowMat.opacity = cuePathOpacity;
+          this.aimCueArrowMesh.visible = true;
+          this.aimCueArrowMesh.position.copy(endW);
+          this.aimCueArrowMesh.lookAt(endW.clone().add(dirW));
+        } else {
+          this.aimCueArrowMesh.visible = false;
+        }
       } else {
-        this.aimDeflectBeam.visible = false;
+        this.aimCueArrowMesh.visible = false;
       }
     } else {
       this.aimCueBeam.visible = false;
       this.aimObjBeam.visible = false;
-      this.aimDeflectBeam.visible = false;
+      this.aimObjBounceBeam.visible = false;
+      for (const beam of this.aimCuePathBeams) {
+        beam.visible = false;
+      }
+      this.aimCueArrowMesh.visible = false;
       this.ghostBallMesh.visible = false;
       this.ghostRing.visible = false;
       this.ghostCrossGroup.visible = false;
