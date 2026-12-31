@@ -173,7 +173,6 @@ export class PoolScene3D {
   private aimCueBeam!: THREE.Mesh;
   private aimObjBeam!: THREE.Mesh;
   private aimCuePathBeams: THREE.Mesh[] = [];
-  private aimCueArrowMesh!: THREE.Mesh;
   private ghostBallMesh!: THREE.Mesh;
   private ghostRing!: THREE.Mesh;
   private ghostCrossGroup!: THREE.Group;
@@ -2615,20 +2614,6 @@ export class PoolScene3D {
       this.aimCuePathBeams.push(makeBeam(0.0023, 0x7dd3fc, 0.72));
     }
 
-    const arrowGeo = new THREE.ConeGeometry(0.0058, 0.017, 10);
-    arrowGeo.rotateX(Math.PI / 2); // Tip aligned along +Z so lookAt() points straight forward
-    this.aimCueArrowMesh = new THREE.Mesh(
-      arrowGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0x7dd3fc,
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-      }),
-    );
-    this.aimCueArrowMesh.visible = false;
-    this.scene.add(this.aimCueArrowMesh);
-
     // Translucent 3D Frosted Glass Ghost-Ball Sphere at exact contact point!
     this.ghostBallMesh = new THREE.Mesh(
       new THREE.SphereGeometry(BALL_R_3D * 0.98, 24, 18),
@@ -3012,32 +2997,12 @@ export class PoolScene3D {
           beam.visible = false;
         }
       }
-
-      if (segCount > 0) {
-        const endW = slateToWorld(pts[segCount].x, pts[segCount].y, cuePathY + 0.0005);
-        const prevW = slateToWorld(pts[segCount - 1].x, pts[segCount - 1].y, cuePathY + 0.0005);
-        const dirW = endW.clone().sub(prevW);
-        if (dirW.lengthSq() > 1e-6) {
-          dirW.normalize();
-          const arrowMat = this.aimCueArrowMesh.material as THREE.MeshBasicMaterial;
-          arrowMat.color.setHex(cuePathColor);
-          arrowMat.opacity = cuePathOpacity;
-          this.aimCueArrowMesh.visible = true;
-          this.aimCueArrowMesh.position.copy(endW);
-          this.aimCueArrowMesh.lookAt(endW.clone().add(dirW));
-        } else {
-          this.aimCueArrowMesh.visible = false;
-        }
-      } else {
-        this.aimCueArrowMesh.visible = false;
-      }
     } else {
       this.aimCueBeam.visible = false;
       this.aimObjBeam.visible = false;
       for (const beam of this.aimCuePathBeams) {
         beam.visible = false;
       }
-      this.aimCueArrowMesh.visible = false;
       this.ghostBallMesh.visible = false;
       this.ghostRing.visible = false;
       this.ghostCrossGroup.visible = false;

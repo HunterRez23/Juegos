@@ -1240,30 +1240,6 @@ export class PoolRenderer {
         ctx.lineTo(pts[i].x, pts[i].y);
       }
       ctx.stroke();
-
-      // Subtle compact directional tip arrow so Follow/Draw/English direction reads cleanly
-      const endPt = pts[pts.length - 1];
-      const prevPt = pts[pts.length - 2];
-      const adx = endPt.x - prevPt.x;
-      const ady = endPt.y - prevPt.y;
-      const aLen = Math.hypot(adx, ady);
-      if (aLen > 2) {
-        const ang = Math.atan2(ady, adx);
-        const headLen = guide.hasSpinEffect ? 7 : 5.5;
-        ctx.fillStyle = spinTint;
-        ctx.beginPath();
-        ctx.moveTo(endPt.x + Math.cos(ang) * 1.8, endPt.y + Math.sin(ang) * 1.8);
-        ctx.lineTo(
-          endPt.x - Math.cos(ang - 0.45) * headLen,
-          endPt.y - Math.sin(ang - 0.45) * headLen,
-        );
-        ctx.lineTo(
-          endPt.x - Math.cos(ang + 0.45) * headLen,
-          endPt.y - Math.sin(ang + 0.45) * headLen,
-        );
-        ctx.closePath();
-        ctx.fill();
-      }
     }
 
     ctx.restore();
