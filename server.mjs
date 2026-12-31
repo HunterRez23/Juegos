@@ -12,6 +12,7 @@ const GAME_DIRS = {
   'vs-racing': path.join(__dirname, 'vs-racing', 'dist'),
   'word-search': path.join(__dirname, 'word-search', 'dist'),
   maze: path.join(__dirname, 'maze', 'dist'),
+  'air-hockey': path.join(__dirname, 'air-hockey', 'dist'),
 };
 
 const MIME_TYPES = {
@@ -73,7 +74,7 @@ const server = http.createServer((req, res) => {
   const pathname = decodeURIComponent(urlObj.pathname);
 
   // Route /games/<id> -> redirect to /games/<id>/ so relative ./assets resolve cleanly
-  const gameMatch = pathname.match(/^\/games\/(pool|vs-racing|word-search|maze)(\/.*)?$/);
+  const gameMatch = pathname.match(/^\/games\/(pool|vs-racing|word-search|maze|air-hockey)(\/.*)?$/);
   if (gameMatch) {
     const [, gameId, rest] = gameMatch;
     if (!rest) {

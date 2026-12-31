@@ -45,15 +45,15 @@
         </div>
 
         <div class="hub-header-meta">
-          <span class="meta-pill"><span class="meta-dot"></span>4 Games Ready</span>
-          <span class="meta-kbd-hint">Press <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> or click a game</span>
+          <span class="meta-pill"><span class="meta-dot"></span>5 Games Ready</span>
+          <span class="meta-kbd-hint">Press <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd> or click a game</span>
         </div>
       </header>
 
       <main class="hub-main">
         <div class="hero-copy">
           <h2>Choose Your Game</h2>
-          <p>Jump into 3D &amp; 2D championship billiards, top-down drift racing, modern word search, or classic newspaper pen-and-paper mazes — switch anytime in one click.</p>
+          <p>Jump into 3D &amp; 2D championship billiards, high-speed neon air hockey, top-down drift racing, modern word search, or classic newspaper mazes — switch anytime in one click.</p>
         </div>
 
         <section class="game-grid" aria-label="Available Games">
@@ -351,6 +351,84 @@
               </button>
             </div>
           </article>
+
+          <!-- CARD 5: HYPERGLIDE (AIR HOCKEY) -->
+          <article class="game-card card-hockey" data-game="air-hockey" tabindex="0">
+            <div class="card-cover">
+              <span class="card-key-badge">5</span>
+              <span class="last-played-badge" hidden>Last Played</span>
+              <!-- Bespoke Neon Air Hockey Rink Artwork -->
+              <svg class="cover-art" viewBox="0 0 420 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <defs>
+                  <linearGradient id="hockeyBg" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#071324" />
+                    <stop offset="100%" stop-color="#190b1d" />
+                  </linearGradient>
+                  <radialGradient id="hockeyRink" cx="50%" cy="50%" r="60%">
+                    <stop offset="0%" stop-color="#132642" />
+                    <stop offset="100%" stop-color="#091323" />
+                  </radialGradient>
+                  <linearGradient id="puckTrail" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stop-color="#22d3ee" stop-opacity="0" />
+                    <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.85" />
+                  </linearGradient>
+                </defs>
+                <rect width="420" height="220" fill="url(#hockeyBg)" />
+                <ellipse cx="145" cy="110" rx="150" ry="90" fill="#06b6d4" fill-opacity="0.16" />
+                <ellipse cx="290" cy="110" rx="140" ry="90" fill="#f43f5e" fill-opacity="0.16" />
+                <!-- Angled Pro Air Hockey Table -->
+                <g transform="translate(210 112) rotate(-5)">
+                  <rect x="-152" y="-78" width="304" height="156" rx="28" fill="#182336" stroke="rgba(148,163,184,0.42)" stroke-width="2.5" />
+                  <rect x="-136" y="-62" width="272" height="124" rx="20" fill="url(#hockeyRink)" stroke="rgba(56,189,248,0.28)" stroke-width="1.5" />
+                  <!-- Center Line & Face-off Ring -->
+                  <line x1="0" y1="-62" x2="0" y2="62" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="2.5" />
+                  <circle cx="0" cy="0" r="28" fill="none" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="2.2" />
+                  <circle cx="0" cy="0" r="4" fill="#38bdf8" fill-opacity="0.6" />
+                  <!-- Goal Creases & Neon Goal Slots -->
+                  <path d="M -136 -30 A 30 30 0 0 1 -136 30" fill="#06b6d4" fill-opacity="0.15" stroke="#22d3ee" stroke-width="2" />
+                  <path d="M 136 -30 A 30 30 0 0 0 136 30" fill="#f43f5e" fill-opacity="0.15" stroke="#fb7185" stroke-width="2" />
+                  <rect x="-144" y="-26" width="9" height="52" rx="3" fill="#030712" stroke="#22d3ee" stroke-width="2" />
+                  <rect x="135" y="-26" width="9" height="52" rx="3" fill="#030712" stroke="#fb7185" stroke-width="2" />
+                  <!-- Puck Slapshot Motion Trail -->
+                  <line x1="-68" y1="16" x2="26" y2="-16" stroke="url(#puckTrail)" stroke-width="13" stroke-linecap="round" />
+                  <!-- Glowing Puck -->
+                  <circle cx="28" cy="-16" r="10" fill="#f8fafc" stroke="#22d3ee" stroke-width="2.8" />
+                  <!-- P1 Cyan Mallet -->
+                  <circle cx="-86" cy="18" r="17" fill="#06b6d4" stroke="#e0f2fe" stroke-width="2.2" />
+                  <circle cx="-86" cy="18" r="10.5" fill="rgba(7,11,20,0.45)" />
+                  <circle cx="-86" cy="18" r="5.5" fill="#67e8f9" />
+                  <!-- P2 Rose Mallet -->
+                  <circle cx="88" cy="-10" r="17" fill="#f43f5e" stroke="#ffe4e6" stroke-width="2.2" />
+                  <circle cx="88" cy="-10" r="10.5" fill="rgba(7,11,20,0.45)" />
+                  <circle cx="88" cy="-10" r="5.5" fill="#fda4af" />
+                </g>
+              </svg>
+              <div class="cover-gradient"></div>
+              <div class="cover-tag-row">
+                <span class="cover-pill">Classic &amp; Powers</span>
+                <span class="cover-pill">Online 1v1 &amp; 2P Touch</span>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="card-title-row">
+                <h3>HYPERGLIDE</h3>
+                <span class="genre-label">Air Hockey</span>
+              </div>
+              <p class="card-desc">
+                Blistering 720 Hz arcade air hockey with rounded-corner physics, bank-shot slice spin, optional power-ups, multi-touch 2P, and live 1v1 rooms.
+              </p>
+              <ul class="card-features">
+                <li>Classic Pro &amp; Arcade Power-Ups Modes</li>
+                <li>4 AI Tiers, 2P Same-Screen &amp; Online 1v1</li>
+                <li>4 Rink Themes &amp; Live Shot Speed Radar</li>
+              </ul>
+              <button type="button" class="play-btn" data-launch="air-hockey">
+                <span>Play Hyperglide</span>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+              </button>
+            </div>
+          </article>
         </section>
       </main>
     </div>
@@ -380,6 +458,9 @@
           </button>
           <button type="button" class="bar-tab" data-switch="maze">
             <span class="tab-dot dot-maze"></span>Classic Maze
+          </button>
+          <button type="button" class="bar-tab" data-switch="air-hockey">
+            <span class="tab-dot dot-hockey"></span>Hyperglide
           </button>
         </div>
 

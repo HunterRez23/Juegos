@@ -36,6 +36,11 @@ body[data-accent='maze'] {
   --accent-2: #06b6d4;
 }
 
+body[data-accent='air-hockey'] {
+  --accent-1: #06b6d4;
+  --accent-2: #f43f5e;
+}
+
 *,
 *::before,
 *::after {
@@ -240,10 +245,10 @@ kbd {
   color: var(--text-sec);
 }
 
-/* 4-Column Game Card Grid (collapses cleanly to 2x2 and 1-col) */
+/* Responsive Multi-Column Game Card Grid (cleanly handles 5+ cards on every screen) */
 .game-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(262px, 1fr));
   gap: 20px;
 }
 
@@ -289,6 +294,12 @@ kbd {
 .card-maze:focus-visible {
   border-color: rgba(245, 158, 11, 0.68);
   box-shadow: 0 26px 60px -16px rgba(245, 158, 11, 0.3);
+}
+
+.card-hockey:hover,
+.card-hockey:focus-visible {
+  border-color: rgba(6, 182, 212, 0.72);
+  box-shadow: 0 26px 60px -16px rgba(6, 182, 212, 0.32);
 }
 
 .card-cover {
@@ -456,6 +467,9 @@ kbd {
 .card-maze .card-features li::before {
   background: #f59e0b;
 }
+.card-hockey .card-features li::before {
+  background: #06b6d4;
+}
 
 .play-btn {
   margin-top: auto;
@@ -497,6 +511,11 @@ kbd {
 .card-maze .play-btn {
   background: linear-gradient(135deg, #f59e0b, #d97706);
   box-shadow: 0 10px 24px -6px rgba(245, 158, 11, 0.45);
+}
+
+.card-hockey .play-btn {
+  background: linear-gradient(135deg, #06b6d4, #2563eb);
+  box-shadow: 0 10px 24px -6px rgba(6, 182, 212, 0.48);
 }
 
 /* FULLSCREEN EMBEDDED PLAYER VIEW */
@@ -611,6 +630,9 @@ kbd {
 }
 .dot-maze {
   background: #f59e0b;
+}
+.dot-hockey {
+  background: #06b6d4;
 }
 
 .bar-icon-btn {

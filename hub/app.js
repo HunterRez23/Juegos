@@ -19,6 +19,11 @@ const GAMES = {
     title: 'CLASSIC MAZE — Modern Paper Maze',
     url: './games/maze/?v=5',
   },
+  'air-hockey': {
+    id: 'air-hockey',
+    title: 'HYPERGLIDE — Championship Air Hockey',
+    url: './games/air-hockey/',
+  },
 };
 
 const STORAGE_LAST_KEY = 'juegos_hub_last_game';
@@ -176,6 +181,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === '2') launchGame('vs-racing');
   else if (e.key === '3') launchGame('word-search');
   else if (e.key === '4') launchGame('maze');
+  else if (e.key === '5') launchGame('air-hockey');
 });
 
 // Sync with browser Back/Forward & deep-link hashes (#pool, #pool?room=K7M9P, #vs-racing, #word-search, #maze)
