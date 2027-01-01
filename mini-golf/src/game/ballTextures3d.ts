@@ -8,6 +8,8 @@ const sandTextureCache = new Map<string, { map: THREE.CanvasTexture; bump: THREE
 const waterTextureCache = new Map<string, THREE.CanvasTexture>();
 const skyTextureCache = new Map<string, THREE.CanvasTexture>();
 const flagTextureCache = new Map<string, THREE.CanvasTexture>();
+const cupLinerTextureCache = new Map<string, THREE.CanvasTexture>();
+const cupFloorTextureCache = new Map<string, THREE.CanvasTexture>();
 
 export function getBallSkinTexture(skin: BallSkinDef): THREE.CanvasTexture {
   const existing = skinTextureCache.get(skin.id);
@@ -586,6 +588,105 @@ export function getFlagNumberTexture(holeNum: number, flagHex: string): THREE.Ca
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   flagTextureCache.set(key, tex);
+  return tex;
+}
+
+export function getCupLinerTexture(isNeon: boolean): THREE.CanvasTexture {
+  const key = isNeon ? 'neon' : 'classic';
+  const existing = cupLinerTextureCache.get(key);
+  if (existing) return existing;
+
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+
+  if (isNeon) {
+    const g = ctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0, '#0f172a');
+    g.addColorStop(0.16, '#22d3ee');
+    g.addColorStop(0.24, '#1e293b');
+    g.addColorStop(0.85, '#0f172a');
+    g.addColorStop(1, '#020617');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 128);
+  } else {
+    // Authentic USGA golf cup: thin cut-turf soil lip at top, crisp sunlit white PVC liner below!
+    ctx.fillStyle = '#233b22';
+    ctx.fillRect(0, 0, 256, 16);
+    ctx.fillStyle = '#3f2e1d';
+    ctx.fillRect(0, 14, 256, 7);
+
+    const g = ctx.createLinearGradient(0, 21, 0, 128);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.22, '#f8fafc');
+    g.addColorStop(0.68, '#dbe4ee');
+    g.addColorStop(1, '#94a3b8');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 21, 256, 107);
+
+    // Subtle molded vertical structural ribs inside white plastic cup liner
+    for (let x = 0; x < 256; x += 32) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.09)';
+      ctx.fillRect(x, 22, 3, 106);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.fillRect(x + 3, 22, 2, 106);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  cupLinerTextureCache.set(key, tex);
+  return tex;
+}
+
+export function getCupFloorTexture(isNeon: boolean): THREE.CanvasTexture {
+  const key = isNeon ? 'neon' : 'classic';
+  const existing = cupFloorTextureCache.get(key);
+  if (existing) return existing;
+
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(128, 128, 14, 128, 128, 128);
+  if (isNeon) {
+    grad.addColorStop(0, '#38bdf8');
+    grad.addColorStop(0.35, '#1e293b');
+    grad.addColorStop(1, '#090d1a');
+  } else {
+    grad.addColorStop(0, '#e2e8f0');
+    grad.addColorStop(0.65, '#cbd5e1');
+    grad.addColorStop(1, '#64748b');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Authentic molded radial cup-bottom drainage cutouts & ribs
+  ctx.strokeStyle = isNeon ? 'rgba(34, 211, 238, 0.4)' : 'rgba(51, 65, 85, 0.25)';
+  ctx.lineWidth = 6;
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i / 6) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(128 + Math.cos(a) * 28, 128 + Math.sin(a) * 28);
+    ctx.lineTo(128 + Math.cos(a) * 116, 128 + Math.sin(a) * 116);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = isNeon ? '#020617' : '#475569';
+  for (let i = 0; i < 6; i += 1) {
+    const a = ((i + 0.5) / 6) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(128 + Math.cos(a) * 74, 128 + Math.sin(a) * 74, 14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cupFloorTextureCache.set(key, tex);
   return tex;
 }
 

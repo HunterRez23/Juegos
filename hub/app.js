@@ -27,7 +27,7 @@ const GAMES = {
   'mini-golf': {
     id: 'mini-golf',
     title: 'FAIRWAY 3D — Championship Mini Golf',
-    url: './games/mini-golf/?v=2',
+    url: './games/mini-golf/?v=3',
   },
 };
 

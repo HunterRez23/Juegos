@@ -10,7 +10,7 @@ import {
 } from './types';
 
 export const BALL_R = 0.135;
-export const CUP_R = 0.245;
+export const CUP_R = 0.225;
 export const MAX_PUTT_SPEED = 11.6; // m/s (crisp tournament drive!)
 const SUBSTEPS = 12; // 720 Hz sub-stepped solver (zero wall tunneling!)
 const WALL_RESTITUTION = 0.8;
@@ -535,24 +535,45 @@ export function stepGolfPhysics(
       }
     }
 
-    // 6. Authentic Cup Capture & Lip-Pull Gravity!
+    // 6. Realistic Golf Cup Capture, Edge Tip-In & Lip-Out Physics (ZERO "black hole" suction!)
     const dxC = hole.cup.x - ball.x;
     const dzC = hole.cup.z - ball.z;
     const distCup = Math.hypot(dxC, dzC);
     const curSpd = Math.hypot(ball.vx, ball.vz);
 
-    if (distCup < CUP_R * 0.88 && curSpd < 5.6) {
-      ball.inCup = true;
-      ball.cupDropProgress = 0;
-      ball.vx = 0;
-      ball.vz = 0;
-      events.push({ type: 'cup', x: hole.cup.x, y: ball.y, z: hole.cup.z });
-      return events;
-    } else if (distCup < CUP_R * 1.35 && distCup > 1e-4 && curSpd < 6.8) {
-      // Gentle beveled cup lip gravity tips slow edge-putts in realistically
-      const pull = 7.2 * subDt;
-      ball.vx += (dxC / distCup) * pull;
-      ball.vz += (dzC / distCup) * pull;
+    if (distCup < CUP_R * 0.96) {
+      // How centered the ball is over the hole (1 = dead center, 0 = grazing the rim)
+      const centerFactor = Math.max(0, 1 - distCup / CUP_R);
+      // Dead-center putts drop cleanly up to ~3.7 m/s; edge hits require softer speed or they lip out!
+      const maxDropSpeed = 1.25 + centerFactor * 2.55;
+
+      if (curSpd <= maxDropSpeed) {
+        ball.inCup = true;
+        ball.cupDropProgress = 0;
+        ball.vx = 0;
+        ball.vz = 0;
+        events.push({ type: 'cup', x: hole.cup.x, y: ball.y, z: hole.cup.z });
+        return events;
+      } else if (distCup > CUP_R * 0.32 && distCup > 1e-4) {
+        // Authentic golf LIP-OUT: fast off-center putt dips slightly on the rim, curves, and kicks out!
+        const rnx = dxC / distCup;
+        const rnz = dzC / distCup;
+        const tx = -rnz;
+        const tz = rnx;
+        const vt = ball.vx * tx + ball.vz * tz;
+        // Subtle inward tug + rim drag slows the ball and bends its exit angle realistically
+        const lipPull = 3.2 * subDt;
+        ball.vx += rnx * lipPull - tx * Math.sign(vt || 1) * 0.8 * subDt;
+        ball.vz += rnz * lipPull - tz * Math.sign(vt || 1) * 0.8 * subDt;
+        const damp = Math.exp(-1.1 * subDt);
+        ball.vx *= damp;
+        ball.vz *= damp;
+      }
+    } else if (distCup < CUP_R * 1.04 && distCup > 1e-4 && curSpd < 1.85) {
+      // Only when a slow ball is literally overhanging the cut turf lip does gravity tip it in
+      const tipPull = 2.6 * subDt;
+      ball.vx += (dxC / distCup) * tipPull;
+      ball.vz += (dzC / distCup) * tipPull;
     }
 
     // 7. Clean settle stop when on flat surface (never prematurely stops on steep slopes!)

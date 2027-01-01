@@ -56,6 +56,26 @@ describe('FAIRWAY 3D Mini Golf — Courses, Physics, AI, Pro Shop & Online', () 
     expect(sank).toBe(true);
     expect(ball.inCup).toBe(true);
 
+    // Realistic cup: a blazing 100% power rocket skips past instead of black-hole snapping in,
+    // and a putt grazing just outside the rim rolls past without magnetic suction!
+    const fastBall = createBallAtTee(hole1);
+    fastBall.x = hole1.cup.x;
+    fastBall.z = hole1.cup.z + 1.2;
+    strikeGolfBall(fastBall, -Math.PI / 2, 1.0);
+    for (let i = 0; i < 40; i += 1) {
+      stepGolfPhysics(hole1, fastBall, 1 / 60, i / 60);
+    }
+    expect(fastBall.inCup).toBe(false);
+
+    const missBall = createBallAtTee(hole1);
+    missBall.x = hole1.cup.x + 0.28; // Clearly outside the 0.225m cup rim
+    missBall.z = hole1.cup.z + 1.2;
+    strikeGolfBall(missBall, -Math.PI / 2, 0.35);
+    for (let i = 0; i < 90; i += 1) {
+      stepGolfPhysics(hole1, missBall, 1 / 60, i / 60);
+    }
+    expect(missBall.inCup).toBe(false);
+
     // Slope gravity test on Meadows Hole 4 (Emerald Ridge uphill ramp!)
     const ridge = getWorldCourse('meadows')[3];
     const slopeBall = createBallAtTee(ridge);

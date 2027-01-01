@@ -3,6 +3,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   createBoostArrowTexture,
   getBallSkinTexture,
+  getCupFloorTexture,
+  getCupLinerTexture,
   getFlagNumberTexture,
   getSandMaterials,
   getWaterCausticTexture,
@@ -1022,82 +1024,63 @@ export class MiniGolfScene3D {
       });
     }
 
-    // 10. REAL Physical Recessed 3D Golf Cup (Cut directly into the turf!) + Waving Numbered Flag!
+    // 10. REAL Physical Recessed 3D Golf Cup (Bright White Ribbed Pro Liner + Cut Turf Lip + Ferrule!)
     const cupDeck = sampleDeck(hole, hole.cup.x, hole.cup.z);
     const cupY = cupDeck.onDeck ? cupDeck.y : 0;
 
     const cupGroup = new THREE.Group();
     cupGroup.position.set(hole.cup.x, cupY, hole.cup.z);
 
-    // Top freshly-punched dark turf / soil rim (0.042m deep)
-    const soilRim = new THREE.Mesh(
-      new THREE.CylinderGeometry(CUP_R, CUP_R, 0.044, 32, 1, true),
-      new THREE.MeshStandardMaterial({
-        color: theme.isNeon ? 0x0f172a : 0x1e2c1a,
-        roughness: 0.95,
-        side: THREE.BackSide,
-      }),
-    );
-    soilRim.position.y = -0.022;
-    cupGroup.add(soilRim);
-
-    // Authentic recessed matte-white PVC pro golf cup liner wall (look right down inside it!)
+    // Full-depth single-piece realistic ribbed white PVC cup liner with cut-turf lip at top!
+    // Uses calibrated brightness (no harsh self-shadow blackout!) so the white interior reads unmistakably!
+    const linerTex = getCupLinerTexture(Boolean(theme.isNeon));
     const cupLiner = new THREE.Mesh(
-      new THREE.CylinderGeometry(CUP_R * 0.985, CUP_R * 0.985, 0.31, 32, 1, true),
-      new THREE.MeshStandardMaterial({
-        color: theme.isNeon ? 0x1e293b : 0xe8edf2,
-        emissive: theme.isNeon ? new THREE.Color(0x22d3ee) : new THREE.Color(0x000000),
-        emissiveIntensity: theme.isNeon ? 0.22 : 0,
-        roughness: 0.48,
-        metalness: 0.06,
+      new THREE.CylinderGeometry(CUP_R, CUP_R, 0.34, 36, 1, true),
+      new THREE.MeshBasicMaterial({
+        map: linerTex,
         side: THREE.BackSide,
       }),
     );
-    cupLiner.position.y = -0.195;
-    cupLiner.receiveShadow = true;
+    cupLiner.position.y = -0.17;
     cupGroup.add(cupLiner);
 
-    // Recessed cup bottom floor + aluminum center flagstick socket ferrule
+    // Crisp recessed molded cup bottom with drainage holes & metallic center flag socket!
+    const floorTex = getCupFloorTexture(Boolean(theme.isNeon));
     const cupFloor = new THREE.Mesh(
-      new THREE.CircleGeometry(CUP_R * 0.985, 32),
-      new THREE.MeshStandardMaterial({
-        color: theme.isNeon ? 0x090f1d : 0x94a3b8,
-        roughness: 0.65,
+      new THREE.CircleGeometry(CUP_R, 36),
+      new THREE.MeshBasicMaterial({
+        map: floorTex,
       }),
     );
     cupFloor.rotation.x = -Math.PI / 2;
-    cupFloor.position.y = -0.345;
-    cupFloor.receiveShadow = true;
+    cupFloor.position.y = -0.338;
     cupGroup.add(cupFloor);
 
     const cupSocket = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055, 0.068, 0.075, 16),
+      new THREE.CylinderGeometry(0.048, 0.06, 0.075, 16),
       chromeBumperMat,
     );
-    cupSocket.position.y = -0.31;
+    cupSocket.position.y = -0.305;
     cupGroup.add(cupSocket);
 
-    // Subtle crisp inner beveled cup collar ring right beneath the turf edge
-    const cupInnerCollar = new THREE.Mesh(
-      new THREE.TorusGeometry(CUP_R * 0.985, 0.012, 10, 32),
-      new THREE.MeshStandardMaterial({
+    // Crisp bright white/neon upper bevel rim right inside the cut grass edge
+    const cupRimLip = new THREE.Mesh(
+      new THREE.TorusGeometry(CUP_R * 0.985, 0.014, 10, 36),
+      new THREE.MeshBasicMaterial({
         color: theme.isNeon ? 0x22d3ee : 0xf8fafc,
-        emissive: theme.isNeon ? new THREE.Color(0x22d3ee) : new THREE.Color(0x000000),
-        emissiveIntensity: theme.isNeon ? 0.6 : 0,
-        roughness: 0.35,
       }),
     );
-    cupInnerCollar.rotation.x = Math.PI / 2;
-    cupInnerCollar.position.y = -0.042;
-    cupGroup.add(cupInnerCollar);
+    cupRimLip.rotation.x = Math.PI / 2;
+    cupRimLip.position.y = -0.046;
+    cupGroup.add(cupRimLip);
 
-    // Subtle soft ambient occlusion shadow ring around the punched turf lip
+    // Subtle soft ambient shadow halo right around the cut grass lip
     const lipShadow = new THREE.Mesh(
-      new THREE.RingGeometry(CUP_R, CUP_R + 0.042, 32),
+      new THREE.RingGeometry(CUP_R, CUP_R + 0.035, 36),
       new THREE.MeshBasicMaterial({
         color: 0x000000,
         transparent: true,
-        opacity: 0.2,
+        opacity: 0.18,
         depthWrite: false,
       }),
     );
