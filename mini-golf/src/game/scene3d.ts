@@ -39,6 +39,8 @@ interface MoverVisual {
   kind: 'slider' | 'windmill' | 'spinner';
   group: THREE.Group;
   bladeHub?: THREE.Group;
+  occluderMats?: THREE.Material[];
+  occlusionOpacity?: number;
 }
 
 interface PortalVisual {
@@ -63,67 +65,88 @@ interface FloatingProp {
   rotSpeed: number;
 }
 
-function buildSlopedDeckGeometry(deck: DeckRect): THREE.BufferGeometry {
-  const hw = deck.w / 2;
-  const hd = deck.d / 2;
+function evalLocalDeckY(deck: DeckRect, lx: number, lz: number): number {
   const y0 = deck.yStart ?? 0;
   const y1 = deck.yEnd ?? y0;
+  if (!deck.slopeDir || Math.abs(y1 - y0) < 1e-5) return y0;
+  let t = 0;
+  if (deck.slopeDir === '+x') t = (lx + deck.w / 2) / deck.w;
+  else if (deck.slopeDir === '-x') t = (deck.w / 2 - lx) / deck.w;
+  else if (deck.slopeDir === '+z') t = (lz + deck.d / 2) / deck.d;
+  else t = (deck.d / 2 - lz) / deck.d;
+  return y0 + (y1 - y0) * Math.max(0, Math.min(1, t));
+}
+
+function buildSlopedDeckGeometry(
+  deck: DeckRect,
+  cupHoleLocal?: { x: number; z: number; r: number } | null,
+): THREE.BufferGeometry {
+  const hw = deck.w / 2;
+  const hd = deck.d / 2;
   const baseBot = -0.72;
-
-  let yNW = y0;
-  let yNE = y0;
-  let ySE = y0;
-  let ySW = y0;
-
-  if (deck.slopeDir === '+x') {
-    yNW = y0;
-    ySW = y0;
-    yNE = y1;
-    ySE = y1;
-  } else if (deck.slopeDir === '-x') {
-    yNE = y0;
-    ySE = y0;
-    yNW = y1;
-    ySW = y1;
-  } else if (deck.slopeDir === '+z') {
-    yNW = y0;
-    yNE = y0;
-    ySW = y1;
-    ySE = y1;
-  } else if (deck.slopeDir === '-z') {
-    ySW = y0;
-    ySE = y0;
-    yNW = y1;
-    yNE = y1;
-  }
 
   const xL = -hw;
   const xR = hw;
   const zN = -hd;
   const zS = hd;
+  const yNW = evalLocalDeckY(deck, xL, zN);
+  const yNE = evalLocalDeckY(deck, xR, zN);
+  const ySE = evalLocalDeckY(deck, xR, zS);
+  const ySW = evalLocalDeckY(deck, xL, zS);
 
-  const positions: number[] = [];
-  const uvs: number[] = [];
+  let geo: THREE.BufferGeometry;
 
-  const pushQuad = (
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    d: [number, number, number],
-    uScale: number,
-    vScale: number,
-  ) => {
-    positions.push(...a, ...b, ...c, ...a, ...c, ...d);
-    uvs.push(0, 0, uScale, 0, uScale, vScale, 0, 0, uScale, vScale, 0, vScale);
-  };
+  if (cupHoleLocal) {
+    // Cut an actual physical circular golf hole directly out of the turf mesh!
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw, -hd);
+    shape.lineTo(hw, -hd);
+    shape.lineTo(hw, hd);
+    shape.lineTo(-hw, hd);
+    shape.closePath();
 
-  // Top playable fairway surface
-  pushQuad([xL, yNW, zN], [xL, ySW, zS], [xR, ySE, zS], [xR, yNE, zN], deck.w * 0.42, deck.d * 0.42);
+    const holePath = new THREE.Path();
+    // After rotateX(-PI/2), shape (sx, sy) -> world (x = sx, z = -sy)
+    holePath.absarc(cupHoleLocal.x, -cupHoleLocal.z, cupHoleLocal.r, 0, Math.PI * 2, true);
+    shape.holes.push(holePath);
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.computeVertexNormals();
+    geo = new THREE.ShapeGeometry(shape, 32);
+    geo.rotateX(-Math.PI / 2);
+
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const uv = geo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i += 1) {
+      const vx = pos.getX(i);
+      const vz = pos.getZ(i);
+      pos.setY(i, evalLocalDeckY(deck, vx, vz));
+      uv.setXY(i, (vx + hw) * 0.42, (vz + hd) * 0.42);
+    }
+    pos.needsUpdate = true;
+    uv.needsUpdate = true;
+    geo.computeVertexNormals();
+  } else {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const pushQuad = (
+      a: [number, number, number],
+      b: [number, number, number],
+      c: [number, number, number],
+      d: [number, number, number],
+      uScale: number,
+      vScale: number,
+    ) => {
+      positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+      uvs.push(0, 0, uScale, 0, uScale, vScale, 0, 0, uScale, vScale, 0, vScale);
+    };
+
+    // Top playable fairway surface
+    pushQuad([xL, yNW, zN], [xL, ySW, zS], [xR, ySE, zS], [xR, yNE, zN], deck.w * 0.42, deck.d * 0.42);
+
+    geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+  }
 
   // Separate extruded skirt geometry so walls/foundations can have rock/stone/wood material!
   const skirtPos: number[] = [];
@@ -450,8 +473,20 @@ export class MiniGolfScene3D {
       metalness: theme.isNeon ? 0.45 : 0.08,
     });
 
-    for (const deck of hole.decks) {
-      const topGeo = buildSlopedDeckGeometry(deck);
+    const cupDeckSample = sampleDeck(hole, hole.cup.x, hole.cup.z);
+    for (let dIdx = 0; dIdx < hole.decks.length; dIdx += 1) {
+      const deck = hole.decks[dIdx];
+      const hasCup =
+        cupDeckSample.onDeck &&
+        cupDeckSample.deckIndex === dIdx &&
+        Math.abs(hole.cup.x - deck.x) < deck.w / 2 - CUP_R - 0.04 &&
+        Math.abs(hole.cup.z - deck.z) < deck.d / 2 - CUP_R - 0.04;
+      const topGeo = buildSlopedDeckGeometry(
+        deck,
+        hasCup
+          ? { x: hole.cup.x - deck.x, z: hole.cup.z - deck.z, r: CUP_R }
+          : null,
+      );
       const topMesh = new THREE.Mesh(topGeo, turfMat);
       topMesh.position.set(deck.x, 0, deck.z);
       topMesh.receiveShadow = true;
@@ -761,75 +796,100 @@ export class MiniGolfScene3D {
       group.position.set(m.x, my, m.z);
 
       if (m.kind === 'windmill') {
-        const stoneMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 });
+        // Every upper windmill material supports smooth ghost fade when camera looks through it!
+        const stoneMat = new THREE.MeshStandardMaterial({
+          color: 0x64748b,
+          roughness: 0.85,
+          transparent: true,
+          opacity: 1,
+        });
         const stuccoMat = new THREE.MeshStandardMaterial({
           color: theme.id === 'pirates' ? 0x92400e : 0xfef3c7,
           roughness: 0.72,
+          transparent: true,
+          opacity: 1,
         });
-        const timberMat = new THREE.MeshStandardMaterial({ color: 0x5c3417, roughness: 0.78 });
+        const timberMat = new THREE.MeshStandardMaterial({
+          color: 0x5c3417,
+          roughness: 0.78,
+          transparent: true,
+          opacity: 1,
+        });
         const roofMat = new THREE.MeshStandardMaterial({
           color: theme.id === 'pirates' ? 0x991b1b : 0xdc2626,
           roughness: 0.5,
+          transparent: true,
+          opacity: 1,
+        });
+        const winMat = new THREE.MeshBasicMaterial({
+          color: 0xfde047,
+          transparent: true,
+          opacity: 1,
+        });
+        const brassMat = new THREE.MeshStandardMaterial({
+          color: 0xfbbf24,
+          metalness: 0.78,
+          roughness: 0.22,
+          transparent: true,
+          opacity: 1,
+        });
+        const sailMat = new THREE.MeshStandardMaterial({
+          color: 0xfffbeb,
+          roughness: 0.45,
+          transparent: true,
+          opacity: 1,
         });
 
-        // Stone archway foundation piers + lintel beam
-        for (const sx of [-m.halfW - 0.24, m.halfW + 0.24]) {
-          const pier = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.25, 0.68), stoneMat);
-          pier.position.set(sx, 0.62, -0.15);
+        // Compact, well-proportioned archway & tower so it frames the fairway cleanly
+        for (const sx of [-m.halfW - 0.22, m.halfW + 0.22]) {
+          const pier = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.96, 0.6), stoneMat);
+          pier.position.set(sx, 0.48, -0.15);
           pier.castShadow = true;
           pier.receiveShadow = true;
           group.add(pier);
         }
         const lintel = new THREE.Mesh(
-          new THREE.BoxGeometry(m.halfW * 2 + 0.96, 0.26, 0.72),
+          new THREE.BoxGeometry(m.halfW * 2 + 0.88, 0.22, 0.64),
           timberMat,
         );
-        lintel.position.set(0, 1.24, -0.15);
+        lintel.position.set(0, 0.96, -0.15);
         lintel.castShadow = true;
         group.add(lintel);
 
-        // Tapered stucco tower + timber trim rings + warm glowing lantern window
         const upperTower = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.62, 0.96, 1.65, 8),
+          new THREE.CylinderGeometry(0.5, 0.78, 1.24, 8),
           stuccoMat,
         );
-        upperTower.position.set(0, 2.08, -0.15);
+        upperTower.position.set(0, 1.62, -0.15);
         upperTower.castShadow = true;
         group.add(upperTower);
 
-        const winGlow = new THREE.Mesh(
-          new THREE.BoxGeometry(0.32, 0.42, 0.08),
-          new THREE.MeshBasicMaterial({ color: 0xfde047 }),
-        );
-        winGlow.position.set(0, 2.25, 0.62);
+        const winGlow = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.34, 0.07), winMat);
+        winGlow.position.set(0, 1.72, 0.48);
         group.add(winGlow);
 
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(0.92, 0.95, 8), roofMat);
-        roof.position.set(0, 3.32, -0.15);
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(0.74, 0.72, 8), roofMat);
+        roof.position.set(0, 2.58, -0.15);
         roof.castShadow = true;
         group.add(roof);
 
-        const finial = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), postCapMat);
-        finial.position.set(0, 3.82, -0.15);
+        const finial = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), brassMat);
+        finial.position.set(0, 2.96, -0.15);
         group.add(finial);
 
         // Spinning 4-blade timber & lattice sail hub
         const bladeHub = new THREE.Group();
-        bladeHub.position.set(0, 1.72, 0.44);
-        const noseCone = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), postCapMat);
+        bladeHub.position.set(0, 1.38, 0.36);
+        const noseCone = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), brassMat);
         bladeHub.add(noseCone);
 
-        const sailMat = new THREE.MeshStandardMaterial({
-          color: 0xfffbeb,
-          roughness: 0.45,
-        });
         for (let i = 0; i < 4; i += 1) {
           const arm = new THREE.Group();
           arm.rotation.z = (i * Math.PI) / 2;
-          const spar = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.56, 0.075), timberMat);
-          spar.position.y = 0.78;
-          const sail = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.12, 0.025), sailMat);
-          sail.position.set(0.17, 0.94, 0);
+          const spar = new THREE.Mesh(new THREE.BoxGeometry(0.085, 1.26, 0.065), timberMat);
+          spar.position.y = 0.63;
+          const sail = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.9, 0.022), sailMat);
+          sail.position.set(0.14, 0.76, 0);
           sail.castShadow = true;
           arm.add(spar, sail);
           bladeHub.add(arm);
@@ -850,7 +910,14 @@ export class MiniGolfScene3D {
         group.add(paddle);
 
         this.holeGroup.add(group);
-        this.moverVisuals.push({ id: m.id, kind: m.kind, group, bladeHub });
+        this.moverVisuals.push({
+          id: m.id,
+          kind: m.kind,
+          group,
+          bladeHub,
+          occluderMats: [stoneMat, stuccoMat, timberMat, roofMat, winMat, brassMat, sailMat],
+          occlusionOpacity: 1,
+        });
       } else {
         // Subtle recessed track groove for sliders so players can read its exact travel path!
         if (m.kind === 'slider') {
@@ -955,37 +1022,104 @@ export class MiniGolfScene3D {
       });
     }
 
-    // 10. Recessed Golf Cup with Steel Collar + Multi-Segment Waving Hole-Numbered Flag!
+    // 10. REAL Physical Recessed 3D Golf Cup (Cut directly into the turf!) + Waving Numbered Flag!
     const cupDeck = sampleDeck(hole, hole.cup.x, hole.cup.z);
     const cupY = cupDeck.onDeck ? cupDeck.y : 0;
 
-    const cupWell = new THREE.Mesh(
-      new THREE.CylinderGeometry(CUP_R, CUP_R, 0.08, 32),
-      new THREE.MeshBasicMaterial({ color: 0x04070d }),
-    );
-    cupWell.position.set(hole.cup.x, cupY - 0.022, hole.cup.z);
-    this.holeGroup.add(cupWell);
+    const cupGroup = new THREE.Group();
+    cupGroup.position.set(hole.cup.x, cupY, hole.cup.z);
 
-    const cupCollar = new THREE.Mesh(
-      new THREE.TorusGeometry(CUP_R * 0.98, 0.022, 10, 32),
+    // Top freshly-punched dark turf / soil rim (0.042m deep)
+    const soilRim = new THREE.Mesh(
+      new THREE.CylinderGeometry(CUP_R, CUP_R, 0.044, 32, 1, true),
+      new THREE.MeshStandardMaterial({
+        color: theme.isNeon ? 0x0f172a : 0x1e2c1a,
+        roughness: 0.95,
+        side: THREE.BackSide,
+      }),
+    );
+    soilRim.position.y = -0.022;
+    cupGroup.add(soilRim);
+
+    // Authentic recessed matte-white PVC pro golf cup liner wall (look right down inside it!)
+    const cupLiner = new THREE.Mesh(
+      new THREE.CylinderGeometry(CUP_R * 0.985, CUP_R * 0.985, 0.31, 32, 1, true),
+      new THREE.MeshStandardMaterial({
+        color: theme.isNeon ? 0x1e293b : 0xe8edf2,
+        emissive: theme.isNeon ? new THREE.Color(0x22d3ee) : new THREE.Color(0x000000),
+        emissiveIntensity: theme.isNeon ? 0.22 : 0,
+        roughness: 0.48,
+        metalness: 0.06,
+        side: THREE.BackSide,
+      }),
+    );
+    cupLiner.position.y = -0.195;
+    cupLiner.receiveShadow = true;
+    cupGroup.add(cupLiner);
+
+    // Recessed cup bottom floor + aluminum center flagstick socket ferrule
+    const cupFloor = new THREE.Mesh(
+      new THREE.CircleGeometry(CUP_R * 0.985, 32),
+      new THREE.MeshStandardMaterial({
+        color: theme.isNeon ? 0x090f1d : 0x94a3b8,
+        roughness: 0.65,
+      }),
+    );
+    cupFloor.rotation.x = -Math.PI / 2;
+    cupFloor.position.y = -0.345;
+    cupFloor.receiveShadow = true;
+    cupGroup.add(cupFloor);
+
+    const cupSocket = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.068, 0.075, 16),
       chromeBumperMat,
     );
-    cupCollar.rotation.x = Math.PI / 2;
-    cupCollar.position.set(hole.cup.x, cupY + 0.008, hole.cup.z);
-    this.holeGroup.add(cupCollar);
+    cupSocket.position.y = -0.31;
+    cupGroup.add(cupSocket);
 
+    // Subtle crisp inner beveled cup collar ring right beneath the turf edge
+    const cupInnerCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(CUP_R * 0.985, 0.012, 10, 32),
+      new THREE.MeshStandardMaterial({
+        color: theme.isNeon ? 0x22d3ee : 0xf8fafc,
+        emissive: theme.isNeon ? new THREE.Color(0x22d3ee) : new THREE.Color(0x000000),
+        emissiveIntensity: theme.isNeon ? 0.6 : 0,
+        roughness: 0.35,
+      }),
+    );
+    cupInnerCollar.rotation.x = Math.PI / 2;
+    cupInnerCollar.position.y = -0.042;
+    cupGroup.add(cupInnerCollar);
+
+    // Subtle soft ambient occlusion shadow ring around the punched turf lip
+    const lipShadow = new THREE.Mesh(
+      new THREE.RingGeometry(CUP_R, CUP_R + 0.042, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.2,
+        depthWrite: false,
+      }),
+    );
+    lipShadow.rotation.x = -Math.PI / 2;
+    lipShadow.position.y = 0.004;
+    cupGroup.add(lipShadow);
+
+    this.holeGroup.add(cupGroup);
+
+    // Flagstick planted all the way down into the recessed cup ferrule!
     const flagGroup = new THREE.Group();
     flagGroup.position.set(hole.cup.x, cupY, hole.cup.z);
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.02, 0.02, 2.25, 12),
+      new THREE.CylinderGeometry(0.018, 0.018, 2.55, 12),
       chromeBumperMat,
     );
-    pole.position.y = 1.12;
+    pole.position.y = 0.96; // Extends from -0.315 inside the cup bottom up to +2.235!
     pole.castShadow = true;
     flagGroup.add(pole);
 
-    const poleTop = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), postCapMat);
-    poleTop.position.y = 2.26;
+    const poleTop = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), postCapMat);
+    poleTop.position.y = 2.25;
     flagGroup.add(poleTop);
 
     // Multi-segment PlaneGeometry for smooth real cloth-wave flag animation + hole number!
@@ -1535,7 +1669,8 @@ export class MiniGolfScene3D {
       }
 
       const b = pl.ball;
-      const hidden = pl.finishedHole && b.cupDropProgress >= 1;
+      // Keep active player's ball visibly resting inside the deep recessed white cup!
+      const hidden = pl.finishedHole && b.cupDropProgress >= 1 && i !== activePlayerIndex;
       mesh.visible = !hidden;
       mesh.position.set(b.x, b.y + BALL_R, b.z);
       mesh.quaternion.set(b.quat.x, b.quat.y, b.quat.z, b.quat.w);
@@ -1694,6 +1829,46 @@ export class MiniGolfScene3D {
 
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camTarget);
+
+    // 7. Automatic Camera Occlusion Transparency for Tall Windmills!
+    // Whenever the camera passes behind or looks through a windmill toward your ball, smoothly
+    // ghost-fade the tower & roof so your view of the ball and cup is NEVER obstructed!
+    if (activePlayer) {
+      const ax = this.camPos.x;
+      const az = this.camPos.z;
+      const bx = activePlayer.ball.x;
+      const bz = activePlayer.ball.z;
+      const abx = bx - ax;
+      const abz = bz - az;
+      const abLenSq = Math.max(1e-4, abx * abx + abz * abz);
+
+      for (let i = 0; i < hole.movers.length; i += 1) {
+        const m = hole.movers[i];
+        const vis = this.moverVisuals[i];
+        if (!vis || !vis.occluderMats) continue;
+
+        const t = Math.max(0, Math.min(1, ((m.x - ax) * abx + (m.z - az) * abz) / abLenSq));
+        const px = ax + abx * t;
+        const pz = az + abz * t;
+        const distToRay = Math.hypot(m.x - px, m.z - pz);
+        const distToCam = Math.hypot(m.x - ax, m.z - az);
+
+        const blocking =
+          cameraMode === 'follow' &&
+          ((t > 0.02 && t < 0.96 && distToRay < 1.95) || distToCam < 2.6);
+
+        const targetOp = blocking ? 0.12 : 1.0;
+        const curOp = vis.occlusionOpacity ?? 1;
+        const nextOp = curOp + (targetOp - curOp) * Math.min(1, dt * 12);
+        vis.occlusionOpacity = nextOp;
+
+        for (const mat of vis.occluderMats) {
+          mat.opacity = nextOp;
+          mat.depthWrite = nextOp > 0.65;
+        }
+      }
+    }
+
     this.renderer.render(this.scene, this.camera);
   }
 

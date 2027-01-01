@@ -347,14 +347,15 @@ export function stepGolfPhysics(
     return events;
   }
 
-  // Cup sink animation
+  // Cup sink animation (drops ball smoothly down into the deep hollow white cup floor!)
   if (ball.inCup) {
     if (ball.cupDropProgress < 1) {
-      ball.cupDropProgress = Math.min(1, ball.cupDropProgress + dt * 3.8);
+      ball.cupDropProgress = Math.min(1, ball.cupDropProgress + dt * 3.4);
       ball.x += (hole.cup.x - ball.x) * Math.min(1, dt * 14);
       ball.z += (hole.cup.z - ball.z) * Math.min(1, dt * 14);
       const cupDeck = sampleDeck(hole, hole.cup.x, hole.cup.z);
-      ball.y = (cupDeck.onDeck ? cupDeck.y : 0) - ball.cupDropProgress * 0.24;
+      const easeDrop = ball.cupDropProgress * ball.cupDropProgress;
+      ball.y = (cupDeck.onDeck ? cupDeck.y : 0) - easeDrop * 0.31;
     }
     return events;
   }
