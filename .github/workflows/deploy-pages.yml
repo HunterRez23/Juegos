@@ -37,14 +37,15 @@ jobs:
           npm --prefix maze ci
           npm --prefix air-hockey ci
           npm --prefix mini-golf ci
+          npm --prefix sudoku ci
 
-      - name: Build all six games
+      - name: Build all seven games
         run: npm run build:all
 
       - name: Assemble unified Arcade Hub static bundle
         run: |
           rm -rf site
-          mkdir -p site/games/pool site/games/vs-racing site/games/word-search site/games/maze site/games/air-hockey site/games/mini-golf
+          mkdir -p site/games/pool site/games/vs-racing site/games/word-search site/games/maze site/games/air-hockey site/games/mini-golf site/games/sudoku
           cp -r hub/. site/
           cp -r pool/dist/. site/games/pool/
           cp -r vs-racing/dist/. site/games/vs-racing/
@@ -52,6 +53,7 @@ jobs:
           cp -r maze/dist/. site/games/maze/
           cp -r air-hockey/dist/. site/games/air-hockey/
           cp -r mini-golf/dist/. site/games/mini-golf/
+          cp -r sudoku/dist/. site/games/sudoku/
           touch site/.nojekyll
 
       - name: Upload Pages artifact

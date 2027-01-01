@@ -46,6 +46,11 @@ body[data-accent='mini-golf'] {
   --accent-2: #38bdf8;
 }
 
+body[data-accent='sudoku'] {
+  --accent-1: #2563eb;
+  --accent-2: #0ea5e9;
+}
+
 *,
 *::before,
 *::after {
@@ -313,6 +318,12 @@ kbd {
   box-shadow: 0 26px 60px -16px rgba(34, 197, 94, 0.32);
 }
 
+.card-sudoku:hover,
+.card-sudoku:focus-visible {
+  border-color: rgba(37, 99, 235, 0.75);
+  box-shadow: 0 26px 60px -16px rgba(37, 99, 235, 0.34);
+}
+
 .card-cover {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -484,6 +495,9 @@ kbd {
 .card-golf .card-features li::before {
   background: #22c55e;
 }
+.card-sudoku .card-features li::before {
+  background: #3b82f6;
+}
 
 .play-btn {
   margin-top: auto;
@@ -535,6 +549,11 @@ kbd {
 .card-golf .play-btn {
   background: linear-gradient(135deg, #22c55e, #0ea5e9);
   box-shadow: 0 10px 24px -6px rgba(34, 197, 94, 0.48);
+}
+
+.card-sudoku .play-btn {
+  background: linear-gradient(135deg, #2563eb, #0ea5e9);
+  box-shadow: 0 10px 24px -6px rgba(37, 99, 235, 0.48);
 }
 
 /* FULLSCREEN EMBEDDED PLAYER VIEW */
@@ -655,6 +674,9 @@ kbd {
 }
 .dot-golf {
   background: #22c55e;
+}
+.dot-sudoku {
+  background: #3b82f6;
 }
 
 .bar-icon-btn {

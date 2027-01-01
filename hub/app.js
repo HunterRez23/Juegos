@@ -29,6 +29,11 @@ const GAMES = {
     title: 'FAIRWAY 3D — Championship Mini Golf',
     url: './games/mini-golf/?v=4',
   },
+  sudoku: {
+    id: 'sudoku',
+    title: 'ZENGRID — Classic Sudoku',
+    url: './games/sudoku/',
+  },
 };
 
 const STORAGE_LAST_KEY = 'juegos_hub_last_game';
@@ -188,6 +193,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === '4') launchGame('maze');
   else if (e.key === '5') launchGame('air-hockey');
   else if (e.key === '6') launchGame('mini-golf');
+  else if (e.key === '7') launchGame('sudoku');
 });
 
 // Sync with browser Back/Forward & deep-link hashes (#pool, #pool?room=K7M9P, #vs-racing, #word-search, #maze)
