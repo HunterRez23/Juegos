@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import { computeAiPutt } from './ai';
+import { getWorldCourse, WORLD_ORDER } from './courses';
+import { normalizeRoomCode } from './online';
+import {
+  computeGolfAimPreview,
+  createBallAtTee,
+  sampleDeck,
+  stepGolfPhysics,
+  strikeGolfBall,
+} from './physics';
+import { buyOrEquipSkin, defaultProfile, getHoleScoreCallout } from './progression';
+
+describe('FAIRWAY 3D Mini Golf — Courses, Physics, AI, Pro Shop & Online', () => {
+  it('validates all 4 worlds × 9 holes (36 holes): tees, cups, portals & pars are valid', () => {
+    let totalHoles = 0;
+    for (const worldId of WORLD_ORDER) {
+      const course = getWorldCourse(worldId);
+      expect(course.length).toBe(9);
+      for (const hole of course) {
+        totalHoles += 1;
+        expect(hole.par).toBeGreaterThanOrEqual(2);
+        expect(hole.par).toBeLessThanOrEqual(5);
+
+        const teeDeck = sampleDeck(hole, hole.tee.x, hole.tee.z);
+        expect(teeDeck.onDeck, `${worldId} #${hole.index + 1} tee off deck`).toBe(true);
+
+        const cupDeck = sampleDeck(hole, hole.cup.x, hole.cup.z);
+        expect(cupDeck.onDeck, `${worldId} #${hole.index + 1} cup off deck`).toBe(true);
+
+        for (const p of hole.portals) {
+          expect(sampleDeck(hole, p.ax, p.az).onDeck, `${p.id} portal A off deck`).toBe(true);
+          expect(sampleDeck(hole, p.bx, p.bz).onDeck, `${p.id} portal B off deck`).toBe(true);
+        }
+      }
+    }
+    expect(totalHoles).toBe(36);
+  });
+
+  it('captures a clean putt straight into the cup and simulates downhill slope gravity', () => {
+    const hole1 = getWorldCourse('meadows')[0];
+    const ball = createBallAtTee(hole1);
+    // Position straight in front of cup on Hole 1
+    ball.x = hole1.cup.x;
+    ball.z = hole1.cup.z + 1.8;
+    strikeGolfBall(ball, -Math.PI / 2, 0.35);
+
+    let sank = false;
+    for (let i = 0; i < 180; i += 1) {
+      const evs = stepGolfPhysics(hole1, ball, 1 / 60, i / 60);
+      if (evs.some((e) => e.type === 'cup')) {
+        sank = true;
+        break;
+      }
+    }
+    expect(sank).toBe(true);
+    expect(ball.inCup).toBe(true);
+
+    // Slope gravity test on Meadows Hole 4 (Emerald Ridge uphill ramp!)
+    const ridge = getWorldCourse('meadows')[3];
+    const slopeBall = createBallAtTee(ridge);
+    slopeBall.x = 0;
+    slopeBall.z = 1.4; // Middle of uphill ramp rising toward -Z!
+    slopeBall.vx = 0;
+    slopeBall.vz = 0;
+    for (let i = 0; i < 40; i += 1) {
+      stepGolfPhysics(ridge, slopeBall, 1 / 60, i / 60);
+    }
+    // Gravity rolls ball back downhill toward +Z!
+    expect(slopeBall.z).toBeGreaterThan(1.7);
+  });
+
+  it('warps cleanly through portal pairs with cooldown and resets on water hazards', () => {
+    // 1. Portal test on Meadows Hole 8 (Fairy Ring Warp)
+    const portalHole = getWorldCourse('meadows')[7];
+    const p = portalHole.portals[0];
+    const ball = createBallAtTee(portalHole);
+    ball.x = p.ax;
+    ball.z = p.az + 0.9;
+    strikeGolfBall(ball, -Math.PI / 2, 0.45);
+
+    let warped = false;
+    for (let i = 0; i < 45; i += 1) {
+      const evs = stepGolfPhysics(portalHole, ball, 1 / 60, i / 60);
+      if (evs.some((e) => e.type === 'portal')) {
+        warped = true;
+        break;
+      }
+    }
+    expect(warped).toBe(true);
+    expect(ball.z).toBeLessThan(-2.5);
+    expect(ball.portalCooldown).toBeGreaterThan(0);
+
+    // 2. Water hazard test on Pirates Hole 1 (open-water bridge edge)
+    const pier = getWorldCourse('pirates')[0];
+    const wetBall = createBallAtTee(pier);
+    wetBall.x = 0.5;
+    wetBall.z = 0;
+    strikeGolfBall(wetBall, 0, 0.55); // Shoot right off the pier into harbor water!
+
+    let splashed = false;
+    for (let i = 0; i < 90; i += 1) {
+      const evs = stepGolfPhysics(pier, wetBall, 1 / 60, i / 60);
+      if (evs.some((e) => e.type === 'water')) splashed = true;
+    }
+    expect(splashed).toBe(true);
+    // Resets cleanly back to where the shot was struck (0.5, 0)
+    expect(wetBall.x).toBeCloseTo(0.5, 1);
+    expect(wetBall.z).toBeCloseTo(0, 1);
+  });
+
+  it('computes 1-bounce aim previews, smart AI putts, Pro Shop purchases, and room codes', () => {
+    const bankHole = getWorldCourse('meadows')[1]; // L-shaped bank corner
+    const ball = createBallAtTee(bankHole);
+    const preview = computeGolfAimPreview(bankHole, ball, -Math.PI / 2, 0.9);
+    expect(preview.length).toBeGreaterThan(3);
+
+    const plan = computeAiPutt(bankHole, ball, 'tour', 0);
+    expect(plan.power).toBeGreaterThanOrEqual(0.1);
+    expect(plan.power).toBeLessThanOrEqual(1.0);
+
+    const p0 = defaultProfile();
+    const p1 = buyOrEquipSkin(p0, 'emeraldStar');
+    expect(p1.ownedSkins).toContain('emeraldStar');
+    expect(p1.equippedSkin).toBe('emeraldStar');
+    expect(p1.coins).toBe(p0.coins - 120);
+
+    expect(getHoleScoreCallout(1, 3).label).toBe('HOLE IN ONE!');
+    expect(normalizeRoomCode(' ab-92z ')).toBe('AB92Z');
+  });
+});

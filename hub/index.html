@@ -45,15 +45,15 @@
         </div>
 
         <div class="hub-header-meta">
-          <span class="meta-pill"><span class="meta-dot"></span>5 Games Ready</span>
-          <span class="meta-kbd-hint">Press <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd> or click a game</span>
+          <span class="meta-pill"><span class="meta-dot"></span>6 Games Ready</span>
+          <span class="meta-kbd-hint">Press <kbd>1</kbd>–<kbd>6</kbd> or click a game</span>
         </div>
       </header>
 
       <main class="hub-main">
         <div class="hero-copy">
           <h2>Choose Your Game</h2>
-          <p>Jump into 3D &amp; 2D championship billiards, high-speed neon air hockey, top-down drift racing, modern word search, or classic newspaper mazes — switch anytime in one click.</p>
+          <p>Jump into 3D &amp; 2D billiards, 36-hole 3D mini golf, neon air hockey, top-down drift racing, modern word search, or classic paper mazes — switch anytime in one click.</p>
         </div>
 
         <section class="game-grid" aria-label="Available Games">
@@ -429,6 +429,72 @@
               </button>
             </div>
           </article>
+
+          <!-- CARD 6: FAIRWAY 3D (MINI GOLF) -->
+          <article class="game-card card-golf" data-game="mini-golf" tabindex="0">
+            <div class="card-cover">
+              <span class="card-key-badge">6</span>
+              <span class="last-played-badge" hidden>Last Played</span>
+              <!-- Bespoke 3D Mini Golf Green, Windmill & Flag Artwork -->
+              <svg class="cover-art" viewBox="0 0 420 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <defs>
+                  <linearGradient id="golfSky" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#0b2838" />
+                    <stop offset="100%" stop-color="#134e4a" />
+                  </linearGradient>
+                  <linearGradient id="golfTurf" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#22c55e" />
+                    <stop offset="100%" stop-color="#15803d" />
+                  </linearGradient>
+                </defs>
+                <rect width="420" height="220" fill="url(#golfSky)" />
+                <ellipse cx="220" cy="115" rx="180" ry="88" fill="#10b981" fill-opacity="0.18" />
+                <!-- Elevated Island Fairway Course -->
+                <g transform="translate(210 120) rotate(-6)">
+                  <rect x="-150" y="-56" width="300" height="112" rx="16" fill="#7c4a26" stroke="#e2b659" stroke-width="2.5" />
+                  <rect x="-138" y="-44" width="276" height="88" rx="10" fill="url(#golfTurf)" />
+                  <!-- Sand Trap -->
+                  <ellipse cx="-18" cy="22" rx="28" ry="13" fill="#f3d69b" />
+                  <!-- Glowing Portal Ring -->
+                  <circle cx="-48" cy="-18" r="14" fill="#22d3ee" fill-opacity="0.25" stroke="#22d3ee" stroke-width="3" />
+                  <!-- Bank Board -->
+                  <line x1="92" y1="-44" x2="138" y2="-10" stroke="#fbbf24" stroke-width="5" stroke-linecap="round" />
+                  <!-- Dotted Aim Trajectory -->
+                  <path d="M -102 6 Q -30 -24 20 -18 L 96 -6" fill="none" stroke="#fef08a" stroke-width="3" stroke-dasharray="5 6" stroke-linecap="round" />
+                  <!-- Golf Ball -->
+                  <circle cx="-102" cy="6" r="9.5" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+                  <!-- Cup & Flagstick -->
+                  <circle cx="102" cy="10" r="11" fill="#07111a" stroke="#f8fafc" stroke-width="2" />
+                  <line x1="102" y1="10" x2="102" y2="-66" stroke="#f8fafc" stroke-width="3" stroke-linecap="round" />
+                  <polygon points="103,-65 138,-52 103,-39" fill="#f43f5e" />
+                </g>
+              </svg>
+              <div class="cover-gradient"></div>
+              <div class="cover-tag-row">
+                <span class="cover-pill">4 Worlds · 36 Holes</span>
+                <span class="cover-pill">3D Ramps &amp; Online 1v1</span>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="card-title-row">
+                <h3>FAIRWAY 3D</h3>
+                <span class="genre-label">Mini Golf 3D</span>
+              </div>
+              <p class="card-desc">
+                Putt across 4 themed 3D worlds with sloped ramps, spinning windmills, portals, pinball bumpers, Pro Shop ball skins, AI rivals, and 1v1 online tours.
+              </p>
+              <ul class="card-features">
+                <li>Meadows, Sahara, Cyberputt &amp; Pirate's Cove</li>
+                <li>720 Hz Slope Physics &amp; Eagle Map Toggle</li>
+                <li>Solo, VS AI, 2–4P Pass &amp; Play &amp; Online 1v1</li>
+              </ul>
+              <button type="button" class="play-btn" data-launch="mini-golf">
+                <span>Play Fairway 3D</span>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+              </button>
+            </div>
+          </article>
         </section>
       </main>
     </div>
@@ -461,6 +527,9 @@
           </button>
           <button type="button" class="bar-tab" data-switch="air-hockey">
             <span class="tab-dot dot-hockey"></span>Hyperglide
+          </button>
+          <button type="button" class="bar-tab" data-switch="mini-golf">
+            <span class="tab-dot dot-golf"></span>Fairway 3D
           </button>
         </div>
 

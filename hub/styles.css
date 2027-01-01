@@ -41,6 +41,11 @@ body[data-accent='air-hockey'] {
   --accent-2: #f43f5e;
 }
 
+body[data-accent='mini-golf'] {
+  --accent-1: #22c55e;
+  --accent-2: #38bdf8;
+}
+
 *,
 *::before,
 *::after {
@@ -302,6 +307,12 @@ kbd {
   box-shadow: 0 26px 60px -16px rgba(6, 182, 212, 0.32);
 }
 
+.card-golf:hover,
+.card-golf:focus-visible {
+  border-color: rgba(34, 197, 94, 0.72);
+  box-shadow: 0 26px 60px -16px rgba(34, 197, 94, 0.32);
+}
+
 .card-cover {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -470,6 +481,9 @@ kbd {
 .card-hockey .card-features li::before {
   background: #06b6d4;
 }
+.card-golf .card-features li::before {
+  background: #22c55e;
+}
 
 .play-btn {
   margin-top: auto;
@@ -516,6 +530,11 @@ kbd {
 .card-hockey .play-btn {
   background: linear-gradient(135deg, #06b6d4, #2563eb);
   box-shadow: 0 10px 24px -6px rgba(6, 182, 212, 0.48);
+}
+
+.card-golf .play-btn {
+  background: linear-gradient(135deg, #22c55e, #0ea5e9);
+  box-shadow: 0 10px 24px -6px rgba(34, 197, 94, 0.48);
 }
 
 /* FULLSCREEN EMBEDDED PLAYER VIEW */
@@ -633,6 +652,9 @@ kbd {
 }
 .dot-hockey {
   background: #06b6d4;
+}
+.dot-golf {
+  background: #22c55e;
 }
 
 .bar-icon-btn {
