@@ -9,6 +9,7 @@ class MiniGolfAudio {
   private ctx: AudioContext | null = null;
   private enabled = true;
   private lastWallTime = 0;
+  private lastCupBounceTime = 0;
 
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -54,6 +55,10 @@ class MiniGolfAudio {
         this.playPortal(ctx, now);
       } else if (ev.type === 'water') {
         this.playSplash(ctx, now);
+      } else if (ev.type === 'cupBounce') {
+        if (now - this.lastCupBounceTime < 0.028) continue;
+        this.lastCupBounceTime = now;
+        this.playCupBounce(ctx, now, ev.surface, ev.intensity);
       } else if (ev.type === 'cup') {
         this.playCupDrop(ctx, now);
       }
@@ -167,26 +172,57 @@ class MiniGolfAudio {
     bloop.stop(now + 0.16);
   }
 
-  private playCupDrop(ctx: AudioContext, now: number): void {
-    // Authentic hollow plastic cup rattle (3 crisp descending taps)
-    const taps = [
-      { delay: 0, freq: 720, gain: 0.2 },
-      { delay: 0.065, freq: 560, gain: 0.16 },
-      { delay: 0.125, freq: 420, gain: 0.12 },
-    ];
-    for (const tap of taps) {
-      const t = now + tap.delay;
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(tap.freq, t);
-      osc.frequency.exponentialRampToValueAtTime(tap.freq * 0.45, t + 0.055);
-      g.gain.setValueAtTime(tap.gain, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
-      osc.connect(g).connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.07);
+  private playCupBounce(
+    ctx: AudioContext,
+    now: number,
+    surface: 'rim' | 'wall' | 'floor',
+    intensity: number,
+  ): void {
+    // Real-time impact-synchronized hollow PVC cup acoustics!
+    const clamped = Math.max(0.15, Math.min(1, intensity));
+    const baseFreq = surface === 'wall' ? 760 : surface === 'rim' ? 540 : 450;
+    const endFreq = surface === 'wall' ? 320 : surface === 'rim' ? 230 : 185;
+    const gain = (surface === 'rim' ? 0.14 : 0.22) * (0.35 + clamped * 0.65);
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = surface === 'wall' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(baseFreq + clamped * 110, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.052);
+    g.gain.setValueAtTime(gain, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.062);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.068);
+
+    // Subtle crisp plastic harmonic click on PVC wall/floor hits
+    if (surface !== 'rim') {
+      const overtone = ctx.createOscillator();
+      const og = ctx.createGain();
+      overtone.type = 'triangle';
+      overtone.frequency.setValueAtTime(baseFreq * 1.9, now);
+      overtone.frequency.exponentialRampToValueAtTime(baseFreq * 0.85, now + 0.028);
+      og.gain.setValueAtTime(gain * 0.35, now);
+      og.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+      overtone.connect(og).connect(ctx.destination);
+      overtone.start(now);
+      overtone.stop(now + 0.036);
     }
+  }
+
+  private playCupDrop(ctx: AudioContext, now: number): void {
+    // Subtle hollow plastic resonance confirmation when ball drops past the rim
+    // (individual PVC wall & floor rattles are driven in real time by playCupBounce!)
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.075);
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.085);
   }
 
   public playCelebration(big = false): void {

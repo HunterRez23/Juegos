@@ -5,6 +5,8 @@ import { normalizeRoomCode } from './online';
 import {
   computeGolfAimPreview,
   createBallAtTee,
+  CUP_DEPTH,
+  isBallRolling,
   sampleDeck,
   stepGolfPhysics,
   strikeGolfBall,
@@ -37,44 +39,63 @@ describe('FAIRWAY 3D Mini Golf — Courses, Physics, AI, Pro Shop & Online', () 
     expect(totalHoles).toBe(36);
   });
 
-  it('captures a clean putt straight into the cup and simulates downhill slope gravity', () => {
+  it('captures a clean putt with true 3D cup drop/bounces, lip-outs, and slope gravity', () => {
     const hole1 = getWorldCourse('meadows')[0];
     const ball = createBallAtTee(hole1);
     // Position straight in front of cup on Hole 1
     ball.x = hole1.cup.x;
     ball.z = hole1.cup.z + 1.8;
-    strikeGolfBall(ball, -Math.PI / 2, 0.35);
+    strikeGolfBall(ball, -Math.PI / 2, 0.42);
 
     let sank = false;
-    for (let i = 0; i < 180; i += 1) {
+    let cupBounces = 0;
+    for (let i = 0; i < 240; i += 1) {
       const evs = stepGolfPhysics(hole1, ball, 1 / 60, i / 60);
-      if (evs.some((e) => e.type === 'cup')) {
-        sank = true;
-        break;
-      }
+      if (evs.some((e) => e.type === 'cup')) sank = true;
+      if (evs.some((e) => e.type === 'cupBounce')) cupBounces += 1;
+      if (!isBallRolling(ball)) break;
     }
     expect(sank).toBe(true);
     expect(ball.inCup).toBe(true);
+    expect(cupBounces).toBeGreaterThanOrEqual(1);
+    // Ball physically dropped all the way to the recessed cup bottom floor and settled!
+    const cupDeck = sampleDeck(hole1, hole1.cup.x, hole1.cup.z);
+    expect(ball.y).toBeCloseTo(cupDeck.y - CUP_DEPTH, 2);
+    expect(isBallRolling(ball)).toBe(false);
 
-    // Realistic cup: a blazing 100% power rocket skips past instead of black-hole snapping in,
-    // and a putt grazing just outside the rim rolls past without magnetic suction!
+    // Realistic cup: a blazing 100% power rocket skips/hops right past the cup instead of snapping in
     const fastBall = createBallAtTee(hole1);
     fastBall.x = hole1.cup.x;
     fastBall.z = hole1.cup.z + 1.2;
     strikeGolfBall(fastBall, -Math.PI / 2, 1.0);
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       stepGolfPhysics(hole1, fastBall, 1 / 60, i / 60);
     }
     expect(fastBall.inCup).toBe(false);
+    expect(fastBall.z).toBeLessThan(hole1.cup.z - 0.35);
 
+    // Authentic 3D lip-out: firm off-center putt curves off the rim and kicks out laterally!
+    const lipBall = createBallAtTee(hole1);
+    lipBall.x = hole1.cup.x + 0.14;
+    lipBall.z = hole1.cup.z + 0.45;
+    lipBall.vx = 0;
+    lipBall.vz = -3.2;
+    for (let i = 0; i < 60; i += 1) {
+      stepGolfPhysics(hole1, lipBall, 1 / 60, i / 60);
+    }
+    expect(lipBall.inCup).toBe(false);
+    expect(lipBall.x).toBeLessThan(hole1.cup.x); // Curled around the rim across the cup!
+
+    // Near-miss clearly outside the 0.225m cup rim rolls straight past with zero magnetic pull!
     const missBall = createBallAtTee(hole1);
-    missBall.x = hole1.cup.x + 0.28; // Clearly outside the 0.225m cup rim
+    missBall.x = hole1.cup.x + 0.28;
     missBall.z = hole1.cup.z + 1.2;
     strikeGolfBall(missBall, -Math.PI / 2, 0.35);
     for (let i = 0; i < 90; i += 1) {
       stepGolfPhysics(hole1, missBall, 1 / 60, i / 60);
     }
     expect(missBall.inCup).toBe(false);
+    expect(missBall.x).toBeCloseTo(hole1.cup.x + 0.28, 3);
 
     // Slope gravity test on Meadows Hole 4 (Emerald Ridge uphill ramp!)
     const ridge = getWorldCourse('meadows')[3];

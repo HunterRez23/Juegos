@@ -1035,16 +1035,16 @@ export class MiniGolfScene3D {
     // Uses calibrated brightness (no harsh self-shadow blackout!) so the white interior reads unmistakably!
     const linerTex = getCupLinerTexture(Boolean(theme.isNeon));
     const cupLiner = new THREE.Mesh(
-      new THREE.CylinderGeometry(CUP_R, CUP_R, 0.34, 36, 1, true),
+      new THREE.CylinderGeometry(CUP_R, CUP_R, 0.345, 36, 1, true),
       new THREE.MeshBasicMaterial({
         map: linerTex,
         side: THREE.BackSide,
       }),
     );
-    cupLiner.position.y = -0.17;
+    cupLiner.position.y = -0.1725;
     cupGroup.add(cupLiner);
 
-    // Crisp recessed molded cup bottom with drainage holes & metallic center flag socket!
+    // Crisp recessed molded cup bottom with drainage holes & flush metallic center flag socket!
     const floorTex = getCupFloorTexture(Boolean(theme.isNeon));
     const cupFloor = new THREE.Mesh(
       new THREE.CircleGeometry(CUP_R, 36),
@@ -1053,14 +1053,14 @@ export class MiniGolfScene3D {
       }),
     );
     cupFloor.rotation.x = -Math.PI / 2;
-    cupFloor.position.y = -0.338;
+    cupFloor.position.y = -0.342;
     cupGroup.add(cupFloor);
 
     const cupSocket = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.048, 0.06, 0.075, 16),
+      new THREE.CylinderGeometry(0.044, 0.054, 0.024, 16),
       chromeBumperMat,
     );
-    cupSocket.position.y = -0.305;
+    cupSocket.position.y = -0.33;
     cupGroup.add(cupSocket);
 
     // Crisp bright white/neon upper bevel rim right inside the cut grass edge
@@ -1659,8 +1659,20 @@ export class MiniGolfScene3D {
       mesh.quaternion.set(b.quat.x, b.quat.y, b.quat.z, b.quat.w);
 
       if (shadow) {
-        shadow.visible = !hidden && !b.inCup && b.outOfBoundsTimer <= 0;
-        shadow.position.set(b.x, b.y + 0.015, b.z);
+        const distToCup = Math.hypot(b.x - hole.cup.x, b.z - hole.cup.z);
+        const overHoleCutout = distToCup < CUP_R * 0.96;
+        const deckBelow = sampleDeck(hole, b.x, b.z);
+        const groundY = deckBelow.onDeck ? deckBelow.y : b.y;
+        const airHeight = Math.max(0, b.y - groundY);
+        shadow.visible =
+          !hidden && !b.inCup && !overHoleCutout && b.outOfBoundsTimer <= 0 && deckBelow.onDeck;
+        shadow.position.set(b.x, groundY + 0.015, b.z);
+        const sScale = Math.max(0.55, 1 - airHeight * 1.4);
+        shadow.scale.setScalar(sScale);
+        (shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(
+          0.1,
+          0.36 * (1 - airHeight * 1.8),
+        );
       }
     }
 

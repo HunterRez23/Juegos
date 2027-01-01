@@ -9,8 +9,10 @@ import {
   Vec2,
 } from './types';
 
-export const BALL_R = 0.135;
+export const BALL_R = 0.115;
 export const CUP_R = 0.225;
+export const CUP_DEPTH = 0.34;
+const RIM_FILLET = 0.015; // Smooth C1 rounded turf/PVC cup lip radius
 export const MAX_PUTT_SPEED = 11.6; // m/s (crisp tournament drive!)
 const SUBSTEPS = 12; // 720 Hz sub-stepped solver (zero wall tunneling!)
 const WALL_RESTITUTION = 0.8;
@@ -20,6 +22,7 @@ const GRASS_LINEAR_DRAG = 0.32;
 const SAND_FRICTION = 6.8;
 const SAND_LINEAR_DRAG = 2.4;
 const SLOPE_GRAVITY = 12.6;
+const GRAVITY = 12.6;
 const STOP_SPEED = 0.085;
 
 export interface DeckSample {
@@ -160,6 +163,7 @@ export function createBallAtTee(hole: HoleDef): BallState {
     y: sample.onDeck ? sample.y : 0,
     z: hole.tee.z,
     vx: 0,
+    vy: 0,
     vz: 0,
     quat: identityQuat(),
     inCup: false,
@@ -182,6 +186,7 @@ export function strikeGolfBall(
   ball.lastSafeX = ball.x;
   ball.lastSafeZ = ball.z;
   ball.vx = Math.cos(angle) * speed;
+  ball.vy = 0;
   ball.vz = Math.sin(angle) * speed;
   return {
     type: 'putt',
@@ -195,7 +200,7 @@ export function strikeGolfBall(
 export function isBallRolling(ball: BallState): boolean {
   if (ball.inCup) return ball.cupDropProgress < 1;
   if (ball.outOfBoundsTimer > 0) return true;
-  return Math.hypot(ball.vx, ball.vz) > 0.01;
+  return Math.hypot(ball.vx, ball.vy, ball.vz) > 0.01;
 }
 
 function resolveSegmentCollision(
@@ -342,39 +347,121 @@ export function stepGolfPhysics(
       ball.z = ball.lastSafeZ;
       ball.y = safe.onDeck ? safe.y : 0;
       ball.vx = 0;
+      ball.vy = 0;
       ball.vz = 0;
     }
     return events;
   }
 
-  // Cup sink animation (drops ball smoothly down into the deep hollow white cup floor!)
-  if (ball.inCup) {
-    if (ball.cupDropProgress < 1) {
-      ball.cupDropProgress = Math.min(1, ball.cupDropProgress + dt * 3.4);
-      ball.x += (hole.cup.x - ball.x) * Math.min(1, dt * 14);
-      ball.z += (hole.cup.z - ball.z) * Math.min(1, dt * 14);
-      const cupDeck = sampleDeck(hole, hole.cup.x, hole.cup.z);
-      const easeDrop = ball.cupDropProgress * ball.cupDropProgress;
-      ball.y = (cupDeck.onDeck ? cupDeck.y : 0) - easeDrop * 0.31;
-    }
+  // Already fully settled at the bottom of the cup
+  if (ball.inCup && ball.cupDropProgress >= 1) {
     return events;
   }
+
+  const cupDeckSample = sampleDeck(hole, hole.cup.x, hole.cup.z);
+  const cupY = cupDeckSample.onDeck ? cupDeckSample.y : 0;
+  const rimR = CUP_R + RIM_FILLET;
+  const rimY = cupY - RIM_FILLET;
+  const contactR = BALL_R + RIM_FILLET;
+  const maxInnerR = CUP_R - BALL_R;
+  const floorY = cupY - CUP_DEPTH;
 
   const subDt = dt / SUBSTEPS;
   let maxWallHit = 0;
   let wallPos: Vec2 = { x: ball.x, z: ball.z };
   let playedSand = false;
   let playedBoost = false;
+  let bestCupBounce: { intensity: number; surface: 'rim' | 'wall' | 'floor' } | null = null;
+  let cupCapturedThisFrame = false;
 
   for (let step = 0; step < SUBSTEPS; step += 1) {
     const subTime = timeSec + step * subDt;
 
-    // 1. Sample current deck elevation & slope gravity
+    // 1. Inside the cup: pure 3D gravity + PVC inner wall + molded floor rattle & natural settle!
+    if (ball.inCup) {
+      const onFloor = ball.y <= floorY + 0.002 && Math.abs(ball.vy) < 0.04;
+      if (!onFloor) {
+        ball.vy -= GRAVITY * subDt;
+      }
+
+      ball.x += ball.vx * subDt;
+      ball.y += ball.vy * subDt;
+      ball.z += ball.vz * subDt;
+      ball.quat = integrateGolfBallQuat(ball.quat, ball.vx, ball.vz, BALL_R, subDt);
+
+      // Inner vertical white PVC cylinder wall
+      const rx = ball.x - hole.cup.x;
+      const rz = ball.z - hole.cup.z;
+      const r = Math.hypot(rx, rz);
+      if (r > maxInnerR && r > 1e-6) {
+        const urx = rx / r;
+        const urz = rz / r;
+        ball.x = hole.cup.x + urx * maxInnerR;
+        ball.z = hole.cup.z + urz * maxInnerR;
+        const vr = ball.vx * urx + ball.vz * urz;
+        if (vr > 0) {
+          if (vr > 0.32 && (!bestCupBounce || vr / 3.2 > bestCupBounce.intensity)) {
+            bestCupBounce = { intensity: Math.min(1, vr / 3.2), surface: 'wall' };
+          }
+          const eWall = 0.44;
+          ball.vx -= (1 + eWall) * vr * urx;
+          ball.vz -= (1 + eWall) * vr * urz;
+          ball.vy *= 0.92;
+          const tx = -urz;
+          const tz = urx;
+          const vt = ball.vx * tx + ball.vz * tz;
+          ball.vx -= vt * 0.14 * tx;
+          ball.vz -= vt * 0.14 * tz;
+        }
+      }
+
+      // Molded PVC cup bottom floor + rolling resistance on cup bottom
+      if (ball.y <= floorY + 0.002) {
+        if (ball.y < floorY) {
+          ball.y = floorY;
+        }
+        if (ball.vy < -0.35) {
+          const hit = Math.min(1, -ball.vy / 3.4);
+          if (!bestCupBounce || hit > bestCupBounce.intensity) {
+            bestCupBounce = { intensity: hit, surface: 'floor' };
+          }
+          ball.vy = -ball.vy * 0.34;
+          ball.vx *= 0.72;
+          ball.vz *= 0.72;
+        } else if (ball.vy <= 0.04) {
+          ball.y = floorY;
+          ball.vy = 0;
+          const hSpd = Math.hypot(ball.vx, ball.vz);
+          if (hSpd > 1e-4) {
+            const decel = 3.6 * subDt;
+            const ns = Math.max(0, hSpd - decel);
+            ball.vx *= ns / hSpd;
+            ball.vz *= ns / hSpd;
+          }
+        }
+      }
+
+      const totSpd = Math.hypot(ball.vx, ball.vy, ball.vz);
+      if (ball.y <= floorY + 0.005 && totSpd < 0.06) {
+        ball.vx = 0;
+        ball.vy = 0;
+        ball.vz = 0;
+        ball.y = floorY;
+        // Brief natural resting beat at the bottom of the cup before ending turn
+        ball.cupDropProgress = Math.min(1, ball.cupDropProgress + subDt * 4.5);
+      } else {
+        ball.cupDropProgress = Math.min(0.82, ball.cupDropProgress + subDt * 0.45);
+      }
+      continue;
+    }
+
+    // 2. Sample current deck elevation & slope gravity on course
     const deck = sampleDeck(hole, ball.x, ball.z);
     if (!deck.onDeck) {
       // Rolled off an open bridge/island into the water!
       ball.outOfBoundsTimer = 0.72;
       ball.vx *= 0.25;
+      ball.vy = 0;
       ball.vz *= 0.25;
       events.push({ type: 'water', x: ball.x, y: ball.y, z: ball.z });
       return events;
@@ -385,61 +472,72 @@ export function stepGolfPhysics(
       if (insideRect(wz, ball.x, ball.z, -0.05)) {
         ball.outOfBoundsTimer = 0.72;
         ball.vx *= 0.2;
+        ball.vy = 0;
         ball.vz *= 0.2;
         events.push({ type: 'water', x: ball.x, y: deck.y, z: ball.z });
         return events;
       }
     }
 
-    ball.y = deck.y;
+    const rPre = Math.hypot(ball.x - hole.cup.x, ball.z - hole.cup.z);
+    const onFlatGreen = rPre >= rimR && ball.y <= deck.y + 0.002 && ball.vy <= 0;
 
-    // Apply downhill slope gravity
-    ball.vx += deck.slopeAx * subDt;
-    ball.vz += deck.slopeAz * subDt;
+    if (onFlatGreen) {
+      ball.y = deck.y;
+      ball.vy = 0;
 
-    // Boost strips
-    for (const bz of hole.boostZones) {
-      if (insideRect(bz, ball.x, ball.z, 0)) {
-        ball.vx += bz.dirX * bz.strength * subDt;
-        ball.vz += bz.dirZ * bz.strength * subDt;
-        if (!playedBoost) {
-          playedBoost = true;
-          events.push({ type: 'boost', x: ball.x, y: ball.y, z: ball.z });
+      // Apply downhill slope gravity
+      ball.vx += deck.slopeAx * subDt;
+      ball.vz += deck.slopeAz * subDt;
+
+      // Boost strips
+      for (const bz of hole.boostZones) {
+        if (insideRect(bz, ball.x, ball.z, 0)) {
+          ball.vx += bz.dirX * bz.strength * subDt;
+          ball.vz += bz.dirZ * bz.strength * subDt;
+          if (!playedBoost) {
+            playedBoost = true;
+            events.push({ type: 'boost', x: ball.x, y: ball.y, z: ball.z });
+          }
         }
       }
+
+      // Surface friction (grass vs deep sand bunker!)
+      let inSand = false;
+      for (const sz of hole.sandZones) {
+        if (insideRect(sz, ball.x, ball.z, 0)) {
+          inSand = true;
+          break;
+        }
+      }
+      const spd = Math.hypot(ball.vx, ball.vz);
+      if (spd > 1e-4) {
+        const linDrag = inSand ? SAND_LINEAR_DRAG : GRASS_LINEAR_DRAG;
+        const dryFric = inSand ? SAND_FRICTION : GRASS_FRICTION;
+        const decel = (dryFric + spd * linDrag) * subDt;
+        const newSpd = Math.max(0, spd - decel);
+        const scale = newSpd / spd;
+        ball.vx *= scale;
+        ball.vz *= scale;
+        if (inSand && spd > 0.8 && !playedSand) {
+          playedSand = true;
+          events.push({ type: 'sand', x: ball.x, y: ball.y, z: ball.z });
+        }
+      }
+    } else {
+      // Over the cup cutout OR briefly airborne after clipping the far rim: real 3D gravity!
+      ball.vy -= GRAVITY * subDt;
     }
 
-    // Surface friction (grass vs deep sand bunker!)
-    let inSand = false;
-    for (const sz of hole.sandZones) {
-      if (insideRect(sz, ball.x, ball.z, 0)) {
-        inSand = true;
-        break;
-      }
-    }
-    const spd = Math.hypot(ball.vx, ball.vz);
-    if (spd > 1e-4) {
-      const linDrag = inSand ? SAND_LINEAR_DRAG : GRASS_LINEAR_DRAG;
-      const dryFric = inSand ? SAND_FRICTION : GRASS_FRICTION;
-      const decel = (dryFric + spd * linDrag) * subDt;
-      const newSpd = Math.max(0, spd - decel);
-      const scale = newSpd / spd;
-      ball.vx *= scale;
-      ball.vz *= scale;
-      if (inSand && spd > 0.8 && !playedSand) {
-        playedSand = true;
-        events.push({ type: 'sand', x: ball.x, y: ball.y, z: ball.z });
-      }
-    }
-
-    // Advance position
+    // Advance 3D position
     ball.x += ball.vx * subDt;
+    ball.y += ball.vy * subDt;
     ball.z += ball.vz * subDt;
 
     // Integrate realistic 3D rolling quaternion
     ball.quat = integrateGolfBallQuat(ball.quat, ball.vx, ball.vz, BALL_R, subDt);
 
-    // 2. Wall segment collisions
+    // 3. Wall segment collisions
     for (const w of hole.walls) {
       const res = resolveSegmentCollision(ball, w.x1, w.z1, w.x2, w.z2, WALL_RESTITUTION);
       if (res.hit && res.intensity > maxWallHit) {
@@ -448,7 +546,7 @@ export function stepGolfPhysics(
       }
     }
 
-    // 3. Round pinball / cannon bumpers
+    // 4. Round pinball / cannon bumpers
     for (const b of hole.bumpers) {
       const dx = ball.x - b.x;
       const dz = ball.z - b.z;
@@ -485,7 +583,7 @@ export function stepGolfPhysics(
       }
     }
 
-    // 4. Moving obstacles (sliders, windmills, spinners)
+    // 5. Moving obstacles (sliders, windmills, spinners)
     for (const m of hole.movers) {
       const res = resolveMoverCollision(ball, m, subTime);
       if (res.hit && res.intensity > maxWallHit) {
@@ -494,7 +592,7 @@ export function stepGolfPhysics(
       }
     }
 
-    // 5. Quantum / Cave Portals (bidirectional warp with cooldown!)
+    // 6. Quantum / Cave Portals (bidirectional warp with cooldown!)
     if (ball.portalCooldown <= 0) {
       for (const p of hole.portals) {
         const dA = Math.hypot(ball.x - p.ax, ball.z - p.az);
@@ -513,6 +611,7 @@ export function stepGolfPhysics(
           ball.x = p.bx;
           ball.z = p.bz;
           ball.y = destDeck.onDeck ? destDeck.y : ball.y;
+          ball.vy = 0;
           ball.portalCooldown = 0.7;
           break;
         } else if (dB < p.r * 0.85) {
@@ -529,57 +628,167 @@ export function stepGolfPhysics(
           ball.x = p.ax;
           ball.z = p.az;
           ball.y = destDeck.onDeck ? destDeck.y : ball.y;
+          ball.vy = 0;
           ball.portalCooldown = 0.7;
           break;
         }
       }
     }
 
-    // 6. Realistic Golf Cup Capture, Edge Tip-In & Lip-Out Physics (ZERO "black hole" suction!)
-    const dxC = hole.cup.x - ball.x;
-    const dzC = hole.cup.z - ball.z;
-    const distCup = Math.hypot(dxC, dzC);
-    const curSpd = Math.hypot(ball.vx, ball.vz);
+    // 7. TRUE 3D Rigid-Body Golf Cup, Rounded Turf Rim, Inner PVC Wall & Cup Floor Solver!
+    const rx = ball.x - hole.cup.x;
+    const rz = ball.z - hole.cup.z;
+    const r = Math.hypot(rx, rz);
+    const yc = ball.y + BALL_R;
+    let onOuterLipEdge = false;
 
-    if (distCup < CUP_R * 0.96) {
-      // How centered the ball is over the hole (1 = dead center, 0 = grazing the rim)
-      const centerFactor = Math.max(0, 1 - distCup / CUP_R);
-      // Dead-center putts drop cleanly up to ~3.7 m/s; edge hits require softer speed or they lip out!
-      const maxDropSpeed = 1.25 + centerFactor * 2.55;
-
-      if (curSpd <= maxDropSpeed) {
-        ball.inCup = true;
-        ball.cupDropProgress = 0;
-        ball.vx = 0;
-        ball.vz = 0;
-        events.push({ type: 'cup', x: hole.cup.x, y: ball.y, z: hole.cup.z });
-        return events;
-      } else if (distCup > CUP_R * 0.32 && distCup > 1e-4) {
-        // Authentic golf LIP-OUT: fast off-center putt dips slightly on the rim, curves, and kicks out!
-        const rnx = dxC / distCup;
-        const rnz = dzC / distCup;
-        const tx = -rnz;
-        const tz = rnx;
-        const vt = ball.vx * tx + ball.vz * tz;
-        // Subtle inward tug + rim drag slows the ball and bends its exit angle realistically
-        const lipPull = 3.2 * subDt;
-        ball.vx += rnx * lipPull - tx * Math.sign(vt || 1) * 0.8 * subDt;
-        ball.vz += rnz * lipPull - tz * Math.sign(vt || 1) * 0.8 * subDt;
-        const damp = Math.exp(-1.1 * subDt);
-        ball.vx *= damp;
-        ball.vz *= damp;
+    // 7a. Flat green landing outside the rounded lip (r >= rimR)
+    if (r >= rimR) {
+      const postDeck = sampleDeck(hole, ball.x, ball.z);
+      const groundY = postDeck.onDeck ? postDeck.y : deck.y;
+      if (ball.y < groundY) {
+        ball.y = groundY;
+        if (ball.vy < -0.4) {
+          // Tiny realistic turf landing bounce after hopping off a fast cup rim!
+          ball.vy = -ball.vy * 0.24;
+          ball.vx *= 0.93;
+          ball.vz *= 0.93;
+        } else {
+          ball.vy = 0;
+        }
       }
-    } else if (distCup < CUP_R * 1.04 && distCup > 1e-4 && curSpd < 1.85) {
-      // Only when a slow ball is literally overhanging the cut turf lip does gravity tip it in
-      const tipPull = 2.6 * subDt;
-      ball.vx += (dxC / distCup) * tipPull;
-      ball.vz += (dzC / distCup) * tipPull;
     }
 
-    // 7. Clean settle stop when on flat surface (never prematurely stops on steep slopes!)
+    // 7b. Smooth C1 Quarter-Torus Cup Rim (authentic edge tip-ins, horseshoe lip-outs & fast rim hops!)
+    if (r < rimR && yc > rimY && ball.y >= floorY - 0.15) {
+      const dr = r - rimR; // < 0
+      const dy = yc - rimY; // > 0
+      const dist = Math.hypot(dr, dy);
+      if (dist < contactR && dist > 1e-6 && r > 1e-6) {
+        const urx = rx / r;
+        const urz = rz / r;
+        const nr = dr / dist;
+        const ny = dy / dist;
+        const nx = nr * urx;
+        const nz = nr * urz;
+
+        if (r >= CUP_R - 0.002 && ny > 0.97) {
+          onOuterLipEdge = true;
+        }
+
+        const pen = contactR - dist;
+        ball.x += nx * pen;
+        ball.y += ny * pen;
+        ball.z += nz * pen;
+
+        const vn = ball.vx * nx + ball.vy * ny + ball.vz * nz;
+        if (vn < 0) {
+          const impact = -vn;
+          const eRim = impact > 0.65 ? 0.3 : 0.0;
+          if (impact > 0.65) {
+            const hit = Math.min(1, impact / 3.8);
+            if (!bestCupBounce || hit > bestCupBounce.intensity) {
+              bestCupBounce = { intensity: hit, surface: 'rim' };
+            }
+          }
+          const j = -(1 + eRim) * vn;
+          ball.vx += j * nx;
+          ball.vy += j * ny;
+          ball.vz += j * nz;
+
+          // Turf lip compliance prevents unrealistic trampoline jumps on blazing rockets
+          if (ball.vy > 1.35) ball.vy = 1.35;
+
+          // Proportional rim drag (natural lip-out slowdown without freezing slow tip-ins)
+          const postVn = ball.vx * nx + ball.vy * ny + ball.vz * nz;
+          const vtx = ball.vx - postVn * nx;
+          const vty = ball.vy - postVn * ny;
+          const vtz = ball.vz - postVn * nz;
+          const vtMag = Math.hypot(vtx, vty, vtz);
+          if (vtMag > 1e-4) {
+            const dragRate = impact > 0.65 ? 0.08 * impact : 0.85 * vtMag * subDt;
+            const fLoss = Math.min(vtMag, dragRate);
+            const fScale = fLoss / vtMag;
+            ball.vx -= vtx * fScale;
+            ball.vy -= vty * fScale;
+            ball.vz -= vtz * fScale;
+          }
+        }
+      }
+    }
+
+    // 7c. Inner Vertical White PVC Cup Wall (only when horizontally inside the cup opening & below lip!)
+    const rx2 = ball.x - hole.cup.x;
+    const rz2 = ball.z - hole.cup.z;
+    const r2 = Math.hypot(rx2, rz2);
+    const yc2 = ball.y + BALL_R;
+
+    if (r2 < CUP_R + 0.03 && yc2 <= rimY && ball.y >= floorY - 0.15) {
+      if (r2 > maxInnerR && r2 > 1e-6) {
+        const urx = rx2 / r2;
+        const urz = rz2 / r2;
+        ball.x = hole.cup.x + urx * maxInnerR;
+        ball.z = hole.cup.z + urz * maxInnerR;
+
+        const vr = ball.vx * urx + ball.vz * urz;
+        if (vr > 0) {
+          if (vr > 0.32) {
+            const hit = Math.min(1, vr / 3.2);
+            if (!bestCupBounce || hit > bestCupBounce.intensity) {
+              bestCupBounce = { intensity: hit, surface: 'wall' };
+            }
+          }
+          const eWall = 0.44;
+          ball.vx -= (1 + eWall) * vr * urx;
+          ball.vz -= (1 + eWall) * vr * urz;
+          ball.vy *= 0.92;
+          const tx = -urz;
+          const tz = urx;
+          const vt = ball.vx * tx + ball.vz * tz;
+          ball.vx -= vt * 0.14 * tx;
+          ball.vz -= vt * 0.14 * tz;
+        }
+      }
+    }
+
+    // 7d. Molded Cup Bottom Floor
+    if (r2 < CUP_R && ball.y < floorY && ball.y >= floorY - 0.25) {
+      ball.y = floorY;
+      if (ball.vy < -0.35) {
+        const hit = Math.min(1, -ball.vy / 3.4);
+        if (!bestCupBounce || hit > bestCupBounce.intensity) {
+          bestCupBounce = { intensity: hit, surface: 'floor' };
+        }
+        ball.vy = -ball.vy * 0.34;
+        ball.vx *= 0.72;
+        ball.vz *= 0.72;
+      } else {
+        ball.vy = 0;
+      }
+    }
+
+    // 7e. Confirm capture once the ball's equator drops cleanly inside the cup cylinder!
+    // Momentum (vx, vy, vz) is preserved so it keeps bouncing & settling naturally in the cup!
+    if (
+      r2 < CUP_R - BALL_R * 0.25 &&
+      yc2 <= cupY - BALL_R * 0.35 &&
+      ball.y >= floorY - 0.15
+    ) {
+      ball.inCup = true;
+      ball.cupDropProgress = 0;
+      cupCapturedThisFrame = true;
+      continue;
+    }
+
+    // 8. Clean settle stop when on flat surface or perched outside the lip (never stops on slopes or overhanging hole!)
     const onSlope = Math.hypot(deck.slopeAx, deck.slopeAz) > 0.35;
-    if (!onSlope && Math.hypot(ball.vx, ball.vz) < STOP_SPEED) {
+    if (
+      !onSlope &&
+      (onFlatGreen || onOuterLipEdge) &&
+      Math.hypot(ball.vx, ball.vy, ball.vz) < STOP_SPEED
+    ) {
       ball.vx = 0;
+      ball.vy = 0;
       ball.vz = 0;
     }
   }
@@ -591,6 +800,26 @@ export function stepGolfPhysics(
       x: wallPos.x,
       y: ball.y,
       z: wallPos.z,
+    });
+  }
+
+  if (bestCupBounce) {
+    events.push({
+      type: 'cupBounce',
+      intensity: bestCupBounce.intensity,
+      surface: bestCupBounce.surface,
+      x: ball.x,
+      y: ball.y,
+      z: ball.z,
+    });
+  }
+
+  if (cupCapturedThisFrame) {
+    events.push({
+      type: 'cup',
+      x: hole.cup.x,
+      y: cupY,
+      z: hole.cup.z,
     });
   }
 

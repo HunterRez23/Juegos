@@ -139,6 +139,7 @@ export interface BallState {
   y: number;
   z: number;
   vx: number;
+  vy: number;
   vz: number;
   quat: Quat;
   inCup: boolean;
@@ -157,6 +158,14 @@ export type GolfEvent =
   | { type: 'boost'; x: number; y: number; z: number }
   | { type: 'portal'; x: number; y: number; z: number; destX: number; destZ: number; color: string }
   | { type: 'water'; x: number; y: number; z: number }
+  | {
+      type: 'cupBounce';
+      intensity: number;
+      surface: 'rim' | 'wall' | 'floor';
+      x: number;
+      y: number;
+      z: number;
+    }
   | { type: 'cup'; x: number; y: number; z: number };
 
 export interface PlayerSlot {
